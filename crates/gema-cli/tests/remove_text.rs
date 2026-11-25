@@ -71,6 +71,37 @@ fn clean_removal_exits_0_with_json_on_stdout() {
     assert!(out.stderr.is_empty());
 }
 #[test]
+fn view_upright_text_on_rotated_page_is_removed_with_json() {
+    let (input, output) = workdir("rotated-view-upright");
+    let mut doc = Document::load_mem(&pdf(None)).unwrap();
+    let page = doc.get_pages()[&1];
+    doc.get_dictionary_mut(page).unwrap().set("Rotate", 90);
+    let content = doc.get_page_contents(page)[0];
+    doc.objects.insert(
+        content,
+        Object::Stream(Stream::new(
+            dictionary! {},
+            b"BT /F1 12 Tf 0 1 -1 0 100 700 Tm (hola) Tj ET".to_vec(),
+        )),
+    );
+    doc.save(&input).unwrap();
+
+    let out = run(&input, &output, &["--region", "1:0,0,612,792", "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(output.exists());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["regions"][0]["status"], "removed");
+    assert_eq!(v["regions"][0]["removed_glyphs"], 4);
+    assert!(out.stderr.is_empty());
+    std::fs::remove_dir_all(input.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn mixed_removed_and_nothing_found_is_still_0() {
     let (input, output) = workdir("mixed");
     std::fs::write(&input, pdf(None)).unwrap();

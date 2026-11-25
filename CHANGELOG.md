@@ -3,6 +3,15 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- `remove_text_glyphs` now erases on pages whose `/Rotate` is a multiple of 90.
+  A glyph qualifies when it is upright in user space or upright as the page is
+  displayed; regions stay in user space. `/UserUnit`, off-origin boxes and other
+  rotations are still skipped.
+
 ## 0.10.0 — 2026-11-15
 
 ### Added
