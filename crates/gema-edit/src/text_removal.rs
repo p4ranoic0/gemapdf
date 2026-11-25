@@ -28,8 +28,8 @@ use crate::text_geometry::{interpret_content, Glyph, PageText};
 const POSITION_TOLERANCE: f64 = 0.01;
 /// Tolerancia para considerar que una caja de página empieza en el origen.
 const BOX_TOLERANCE: f64 = 0.01;
-/// Rectángulo cuyo texto debe desaparecer, en espacio de página PDF (origen
-/// abajo a la izquierda, puntos).
+/// Rectángulo cuyo texto debe desaparecer, en espacio de usuario de la página,
+/// sin aplicar `/Rotate` (origen abajo a la izquierda, puntos).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize))]
 pub struct TextRegion {
@@ -87,7 +87,8 @@ pub enum RemovalStatus {
     SkippedEncrypted,
     /// Región con medidas no finitas o nulas, o página inexistente.
     SkippedInvalidRegion,
-    /// `/Rotate`, `/UserUnit` o una caja de página que no empieza en el origen.
+    /// `/Rotate` que no es múltiplo de 90, `/UserUnit` o una caja de página
+    /// que no empieza en el origen.
     SkippedPageGeometry,
     /// El contenido no se pudo decodificar, es demasiado grande o trae imágenes
     /// en línea (lopdf no las reescribe sin corromperlas).
@@ -398,9 +399,9 @@ fn erase_on_page(
         read_error: Some(read_error),
         content: None,
     };
-    if !page_geometry_is_plain(doc, page_id) {
+    let Some(rotation) = page_rotation(doc, page_id) else {
         return Ok(untouched(RemovalStatus::SkippedPageGeometry));
-    }
+    };
     let bytes = match read_page_content_bounded(doc, page_id, opts, meter) {
         Ok(bytes) => bytes,
         Err(StreamReadError::Budget(kind)) => return Err(EditError::LimitExceeded(kind)),
@@ -457,7 +458,7 @@ fn erase_on_page(
         let probe = probe_point(glyph);
         for (slot, &region_index) in indices.iter().enumerate() {
             let region = &regions[region_index];
-            let upright = is_upright(glyph);
+            let upright = is_erasable_orientation(glyph, rotation);
             // En texto recto manda el centro: un glifo cuyo origen roza el borde
             // pero cuyo centro queda fuera es del texto vecino. En texto girado el
             // centro no basta para descartarlo, así que también cuenta el origen.
@@ -596,6 +597,23 @@ fn is_upright(glyph: &Glyph) -> bool {
         && (glyph.ascent_dir.1 - 1.0).abs() < EPSILON
 }
 
+fn is_erasable_orientation(glyph: &Glyph, rotation: u16) -> bool {
+    if is_upright(glyph) {
+        return true;
+    }
+    let (baseline, ascent) = match rotation {
+        90 => ((0.0, 1.0), (-1.0, 0.0)),
+        180 => ((-1.0, 0.0), (0.0, -1.0)),
+        270 => ((0.0, -1.0), (1.0, 0.0)),
+        _ => return false,
+    };
+    const EPSILON: f64 = 1e-3;
+    (glyph.baseline_dir.0 - baseline.0).abs() < EPSILON
+        && (glyph.baseline_dir.1 - baseline.1).abs() < EPSILON
+        && (glyph.ascent_dir.0 - ascent.0).abs() < EPSILON
+        && (glyph.ascent_dir.1 - ascent.1).abs() < EPSILON
+}
+
 fn inherited<'a>(doc: &'a Document, page_id: ObjectId, name: &[u8]) -> Option<&'a Object> {
     let mut current = Some(page_id);
     let mut visited = HashSet::new();
@@ -628,34 +646,34 @@ fn lower_left(doc: &Document, object: &Object) -> Option<(f64, f64)> {
     Some((numbers[0].min(numbers[2]), numbers[1].min(numbers[3])))
 }
 
-/// El llamador calcula las regiones en el espacio de página sin rotar y con
-/// origen en la esquina de la caja visible. Sólo cuando esa caja empieza en
-/// (0, 0) y no hay rotación ni `/UserUnit` coinciden con el espacio de usuario.
-fn page_geometry_is_plain(doc: &Document, page_id: ObjectId) -> bool {
+/// Las regiones están en espacio de usuario, sin aplicar `/Rotate`. Se aceptan
+/// giros de cuarto de vuelta, cajas con origen (0, 0) y `/UserUnit` igual a 1.
+fn page_rotation(doc: &Document, page_id: ObjectId) -> Option<u16> {
     let at_origin = |(x, y): (f64, f64)| x.abs() <= BOX_TOLERANCE && y.abs() <= BOX_TOLERANCE;
     let rotate = inherited(doc, page_id, b"Rotate")
         .map(|value| value.as_i64().ok())
-        .unwrap_or(Some(0));
-    if rotate.is_none_or(|degrees| degrees.rem_euclid(360) != 0) {
-        return false;
+        .unwrap_or(Some(0))?
+        .rem_euclid(360);
+    if rotate % 90 != 0 {
+        return None;
     }
     if let Some(unit) = inherited(doc, page_id, b"UserUnit") {
         if unit
             .as_float()
             .map_or(true, |value| (value - 1.0).abs() > f32::EPSILON)
         {
-            return false;
+            return None;
         }
     }
-    let Some(media) = inherited(doc, page_id, b"MediaBox").and_then(|b| lower_left(doc, b)) else {
-        return false;
-    };
+    let media = inherited(doc, page_id, b"MediaBox").and_then(|b| lower_left(doc, b))?;
     if !at_origin(media) {
-        return false;
+        return None;
     }
     match inherited(doc, page_id, b"CropBox") {
-        None => true,
-        Some(crop) => lower_left(doc, crop).is_some_and(at_origin),
+        None => Some(rotate as u16),
+        Some(crop) => lower_left(doc, crop)
+            .filter(|&origin| at_origin(origin))
+            .map(|_| rotate as u16),
     }
 }
 
@@ -1120,16 +1138,150 @@ mod tests {
     }
 
     #[test]
-    fn skips_rotated_pages_inline_images_and_invalid_regions() {
-        let rotated = build(
-            &[b"BT /F1 10 Tf 1 0 0 1 100 700 Tm (AB) Tj ET"],
+    fn erases_view_upright_text_on_rotated_pages() {
+        for (rotation, matrix, selection) in [
+            (90, "0 1 -1 0", region(0, 88.0, 699.0, 17.0, 11.0)),
+            (180, "-1 0 0 -1", region(0, 90.0, 688.0, 11.0, 17.0)),
+            (270, "0 -1 1 0", region(0, 95.0, 690.0, 17.0, 11.0)),
+        ] {
+            let content = format!("BT /F1 10 Tf {matrix} 100 700 Tm (AB CD) Tj ET");
+            let input = build(
+                &[content.as_bytes()],
+                Some(("Rotate", Object::Integer(rotation))),
+                vec![],
+            );
+            let before = glyphs(&input, 0);
+            let result = remove_text_glyphs(&input, &[selection]).unwrap();
+            assert_eq!(
+                result.regions[0].status,
+                RemovalStatus::Removed,
+                "R={rotation}"
+            );
+            assert_eq!(result.regions[0].removed_glyphs, 2, "R={rotation}");
+            let after = glyphs(&result.output, 0);
+            assert_eq!(after.len(), before.len() - 2, "R={rotation}");
+            for (old, new) in before[2..].iter().zip(&after) {
+                assert_eq!(old.code, new.code, "R={rotation}");
+                assert!(
+                    close(old.origin.0, new.origin.0) && close(old.origin.1, new.origin.1),
+                    "R={rotation}: {:?} -> {:?}",
+                    old.origin,
+                    new.origin
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn erases_user_upright_text_on_rotated_page() {
+        for rotation in [90, 270] {
+            let input = build(
+                &[b"BT /F1 10 Tf 1 0 0 1 100 700 Tm (AB) Tj ET"],
+                Some(("Rotate", Object::Integer(rotation))),
+                vec![],
+            );
+            let result = remove_text_glyphs(&input, &[region(0, 99.0, 695.0, 11.0, 17.0)]).unwrap();
+            assert_eq!(
+                result.regions[0].status,
+                RemovalStatus::Removed,
+                "R={rotation}"
+            );
+            assert_eq!(result.regions[0].removed_glyphs, 2);
+            assert!(glyphs(&result.output, 0).is_empty());
+        }
+    }
+
+    #[test]
+    fn inherited_and_unnormalized_rotation() {
+        for (rotation, matrix, selection, in_parent) in [
+            (90, "0 1 -1 0", region(0, 88.0, 699.0, 17.0, 11.0), true),
+            (-90, "0 -1 1 0", region(0, 95.0, 690.0, 17.0, 11.0), false),
+            (450, "0 1 -1 0", region(0, 88.0, 699.0, 17.0, 11.0), false),
+        ] {
+            let content = format!("BT /F1 10 Tf {matrix} 100 700 Tm (AB CD) Tj ET");
+            let mut input = build(
+                &[content.as_bytes()],
+                Some(("Rotate", Object::Integer(rotation))),
+                vec![],
+            );
+            if in_parent {
+                let mut doc = Document::load_mem(&input).unwrap();
+                let page_id = doc.get_pages()[&1];
+                let page = doc.get_dictionary_mut(page_id).unwrap();
+                let parent = page.get(b"Parent").unwrap().as_reference().unwrap();
+                page.remove(b"Rotate");
+                doc.get_dictionary_mut(parent)
+                    .unwrap()
+                    .set("Rotate", rotation);
+                input.clear();
+                doc.save_to(&mut input).unwrap();
+            }
+            let result = remove_text_glyphs(&input, &[selection]).unwrap();
+            assert_eq!(
+                result.regions[0].status,
+                RemovalStatus::Removed,
+                "R={rotation}"
+            );
+            assert_eq!(result.regions[0].removed_glyphs, 2);
+            let codes: Vec<u32> = glyphs(&result.output, 0).iter().map(|g| g.code).collect();
+            assert_eq!(codes, vec![32, 67, 68]);
+        }
+    }
+
+    #[test]
+    fn glyph_in_another_orientation_still_blocks() {
+        let input = build(
+            &[b"BT /F1 10 Tf 0 1 -1 0 100 700 Tm (A) Tj -1 0 0 -1 100 705 Tm (B) Tj ET"],
             Some(("Rotate", Object::Integer(90))),
             vec![],
         );
-        let result = remove_text_glyphs(&rotated, &[region(0, 99.0, 695.0, 11.0, 17.0)]).unwrap();
-        assert_eq!(result.regions[0].status, RemovalStatus::SkippedPageGeometry);
-        assert_eq!(result.output, rotated);
+        let result = remove_text_glyphs(&input, &[region(0, 88.0, 695.0, 17.0, 17.0)]).unwrap();
+        assert_eq!(
+            result.regions[0].status,
+            RemovalStatus::SkippedUnsupportedText
+        );
+        assert_eq!(result.regions[0].removed_glyphs, 0);
+        assert_eq!(result.output, input);
+    }
 
+    #[test]
+    fn rotate_0_keeps_rejecting_vertical_text() {
+        let input = build(
+            &[b"BT /F1 10 Tf 0 1 -1 0 100 700 Tm (AB CD) Tj ET"],
+            Some(("Rotate", Object::Integer(0))),
+            vec![],
+        );
+        let result = remove_text_glyphs(&input, &[region(0, 88.0, 699.0, 17.0, 11.0)]).unwrap();
+        assert_eq!(
+            result.regions[0].status,
+            RemovalStatus::SkippedUnsupportedText
+        );
+        assert_eq!(result.output, input);
+    }
+
+    #[test]
+    fn unsupported_page_geometry_still_skipped() {
+        for extra in [
+            ("Rotate", Object::Integer(45)),
+            ("UserUnit", Object::Integer(2)),
+            (
+                "MediaBox",
+                vec![10.into(), 10.into(), 610.into(), 810.into()].into(),
+            ),
+        ] {
+            let input = build(
+                &[b"BT /F1 10 Tf 1 0 0 1 100 700 Tm (AB CD) Tj ET"],
+                Some(extra),
+                vec![],
+            );
+            let result = remove_text_glyphs(&input, &[region(0, 99.0, 695.0, 11.0, 17.0)]).unwrap();
+            assert_eq!(result.regions[0].status, RemovalStatus::SkippedPageGeometry);
+            assert_eq!(result.output, input);
+        }
+    }
+
+    #[test]
+    fn skips_inline_images_and_invalid_regions() {
         let inline = build(
             &[b"q 10 0 0 10 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID \x80 EI Q BT /F1 10 Tf 1 0 0 1 100 700 Tm (AB) Tj ET"],
             None,
@@ -1160,10 +1312,10 @@ mod tests {
     }
 
     #[test]
-    fn rotated_page_still_inspects_annotations() {
+    fn skipped_geometry_page_still_inspects_annotations() {
         let input = build(
             &[b"BT /F1 10 Tf 1 0 0 1 100 700 Tm (AB) Tj ET"],
-            Some(("Rotate", Object::Integer(90))),
+            Some(("Rotate", Object::Integer(45))),
             vec![],
         );
         let mut doc = Document::load_mem(&input).unwrap();
@@ -1186,6 +1338,19 @@ mod tests {
             .residual_risks
             .iter()
             .any(|risk| matches!(risk, crate::inspect::ResidualRisk::Annotation { .. })));
+
+        doc.get_dictionary_mut(page_id).unwrap().set("Rotate", 90);
+        pdf.clear();
+        doc.save_to(&mut pdf).unwrap();
+        let result = remove_text_glyphs(&pdf, &[region(0, 90.0, 690.0, 40.0, 40.0)]).unwrap();
+        assert!(result
+            .residual_risks
+            .iter()
+            .any(|risk| matches!(risk, crate::inspect::ResidualRisk::Annotation { .. })));
+        assert!(!result
+            .inspection_gaps
+            .iter()
+            .any(|gap| gap.reason == GapReason::NotInspected));
     }
 
     #[test]
