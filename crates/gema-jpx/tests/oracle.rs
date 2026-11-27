@@ -1,0 +1,146 @@
+//! Pixel comparison against OpenJPEG (`opj_decompress`). Skipped, with a note,
+//! when the tool is not installed (CI); `hayro.rs` is the oracle that always runs.
+use gema_jpx::{decode, DecodeOptions};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const PROFILE: &[&str] = &[
+    "grad-257x131",
+    "text-640x480",
+    "gray-200x100",
+    "tiny-1x1",
+    "wide-65x1",
+];
+
+fn tool() -> Option<PathBuf> {
+    let path = std::env::var_os("OPJ_DECOMPRESS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/opt/homebrew/bin/opj_decompress"));
+    path.exists().then_some(path)
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(format!("{name}.jp2"))
+}
+
+/// Decodes with OpenJPEG into a PNM and returns (width, height, components, samples).
+fn reference(tool: &Path, name: &str, reduce: u8, comps: u8) -> (u32, u32, u8, Vec<u8>) {
+    let dir = std::env::temp_dir().join(format!(
+        "gema-jpx-oracle-{}-{name}-{reduce}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join(if comps == 1 { "o.pgm" } else { "o.ppm" });
+    let status = Command::new(tool)
+        .arg("-i")
+        .arg(fixture(name))
+        .arg("-o")
+        .arg(&out)
+        .arg("-r")
+        .arg(reduce.to_string())
+        .arg("-quiet")
+        .status()
+        .unwrap();
+    assert!(status.success(), "opj_decompress {name}");
+    let bytes = std::fs::read(&out).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let mut fields = Vec::new();
+    let mut pos = 0;
+    while fields.len() < 4 {
+        while bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if bytes[pos] == b'#' {
+            while bytes[pos] != b'\n' {
+                pos += 1;
+            }
+            continue;
+        }
+        let start = pos;
+        while !bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        fields.push(String::from_utf8(bytes[start..pos].to_vec()).unwrap());
+    }
+    pos += 1;
+    let c = if fields[0] == "P5" { 1 } else { 3 };
+    (
+        fields[1].parse().unwrap(),
+        fields[2].parse().unwrap(),
+        c,
+        bytes[pos..].to_vec(),
+    )
+}
+
+fn compare(name: &str, reduce: u8) {
+    let Some(tool) = tool() else {
+        eprintln!("opj_decompress no está instalado: se omite {name}");
+        return;
+    };
+    let bytes = std::fs::read(fixture(name)).unwrap();
+    let image = decode(
+        &bytes,
+        &DecodeOptions {
+            discard_levels: reduce,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (w, h, c, samples) = reference(&tool, name, reduce, image.components);
+    assert_eq!(
+        (image.width, image.height, image.components),
+        (w, h, c),
+        "{name} r{reduce}"
+    );
+    assert_eq!(
+        image.samples.len(),
+        samples.len(),
+        "{name} r{reduce}: largo"
+    );
+    let worst = image
+        .samples
+        .iter()
+        .zip(&samples)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap_or(0);
+    let over = image
+        .samples
+        .iter()
+        .zip(&samples)
+        .filter(|(a, b)| a.abs_diff(**b) > 1)
+        .count();
+    let exact = image
+        .samples
+        .iter()
+        .zip(&samples)
+        .filter(|(a, b)| a == b)
+        .count();
+    eprintln!(
+        "{name} r{reduce}: {}x{} máx {worst}, idénticas {exact}/{}",
+        w,
+        h,
+        samples.len()
+    );
+    assert!(
+        worst <= 1,
+        "{name} r{reduce}: diferencia máxima {worst}, {over} muestras > 1"
+    );
+}
+
+#[test]
+fn matches_opj_decompress_on_profile_fixtures() {
+    for name in PROFILE {
+        compare(name, 0);
+    }
+}
+
+#[test]
+fn reduced_resolution_matches() {
+    for reduce in [1, 2, 5] {
+        compare("grad-257x131", reduce);
+        compare("text-640x480", reduce);
+    }
+}

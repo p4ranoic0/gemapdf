@@ -3,10 +3,13 @@
 extern crate alloc;
 use alloc::vec::Vec;
 mod boxes;
+mod dwt;
 mod error;
 mod geometry;
 mod markers;
+mod mq;
 mod tagtree;
+mod tier1;
 mod tier2;
 pub use error::{Feature, JpxError};
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +52,136 @@ pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Image, JpxError> {
         .get(header.tile_body.clone())
         .ok_or(JpxError::Truncated)?;
     tier2::read_packets(body, &header, &mut bands)?;
-    Err(JpxError::Unsupported(Feature::SampleReconstruction))
+
+    let d = u32::from(opts.discard_levels);
+    let width = header.siz.width.div_ceil(1 << d);
+    let height = header.siz.height.div_ceil(1 << d);
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels > opts.limits.max_pixels {
+        return Err(JpxError::Limit("pixels"));
+    }
+    let (w, h) = (width as usize, height as usize);
+    let mut planes: Vec<Vec<f32>> = Vec::new();
+    let mut tmp = Vec::new();
+    let mut values = Vec::new();
+    for component in 0..header.siz.components {
+        let cod = header
+            .component_cod
+            .get(usize::from(component))
+            .ok_or(JpxError::Malformed("component style"))?;
+        let quant = header
+            .component_qcd
+            .get(usize::from(component))
+            .ok_or(JpxError::Malformed("component quantization"))?;
+        let levels = u32::from(cod.levels);
+        let target = levels - d;
+        // Size of resolution r of this component.
+        let size = |r: u32| {
+            let s = levels - r;
+            (
+                header.siz.width.div_ceil(1 << s) as usize,
+                header.siz.height.div_ceil(1 << s) as usize,
+            )
+        };
+        let mut plane = Vec::new();
+        plane
+            .try_reserve_exact(w * h)
+            .map_err(|_| JpxError::Limit("component plane"))?;
+        plane.resize(w * h, 0f32);
+        for band in bands
+            .iter()
+            .filter(|b| b.component == component && b.retained)
+        {
+            let r = u32::from(band.resolution);
+            let (ox, oy, gain, index) = if r == 0 {
+                (0, 0, 0, 0)
+            } else {
+                let (lw, lh) = size(r - 1);
+                let base = 1 + 3 * (r as usize - 1);
+                match band.kind {
+                    geometry::BandKind::Hl => (lw, 0, 1, base),
+                    geometry::BandKind::Lh => (0, lh, 1, base + 1),
+                    geometry::BandKind::Hh => (lw, lh, 2, base + 2),
+                    geometry::BandKind::Ll => {
+                        return Err(JpxError::Malformed("LL above resolution 0"))
+                    }
+                }
+            };
+            let step = *quant
+                .steps
+                .get(index)
+                .ok_or(JpxError::Malformed("quantization step"))?;
+            let exponent = i32::from(step >> 11);
+            let mantissa = f32::from(step & 0x7ff);
+            let planes_b = i32::from(quant.guard_bits) + exponent - 1;
+            // Δb = 2^(Rb − εb)·(1 + μb/2^11), Rb = 8 + gain (E.1.1.1); halved for the fractional bit.
+            let delta = pow2(8 + gain - exponent) * (1.0 + mantissa / 2048.0) * 0.5;
+            for block in &band.blocks {
+                let bw = (block.x1 - block.x0) as usize;
+                let bh = (block.y1 - block.y0) as usize;
+                let planes = planes_b - i32::from(block.zero_bitplanes);
+                if block.passes > 0 && planes <= 0 {
+                    return Err(JpxError::Malformed("zero bit-planes"));
+                }
+                values.clear();
+                values.resize(bw * bh, 0i32);
+                tier1::decode_block(
+                    &block.data,
+                    bw,
+                    bh,
+                    band.kind,
+                    u8::try_from(planes.max(0)).map_err(|_| JpxError::Malformed("bit-planes"))?,
+                    block.passes,
+                    &mut values,
+                )?;
+                for y in 0..bh {
+                    let row = (oy + block.y0 as usize + y) * w + ox + block.x0 as usize;
+                    let dst = plane
+                        .get_mut(row..row + bw)
+                        .ok_or(JpxError::Malformed("code-block outside band"))?;
+                    for (out, v) in dst.iter_mut().zip(&values[y * bw..(y + 1) * bw]) {
+                        *out = *v as f32 * delta;
+                    }
+                }
+            }
+        }
+        for r in 1..=target {
+            let (rw, rh) = size(r);
+            dwt::synthesize_level(&mut plane, w, rw, rh, &mut tmp);
+        }
+        planes.push(plane);
+    }
+    if header.cod.mct == 1 {
+        if let [y, cb, cr] = planes.as_mut_slice() {
+            dwt::inverse_ict(y, cb, cr);
+        } else {
+            return Err(JpxError::Unsupported(Feature::Mct));
+        }
+    }
+    let components = header.siz.components;
+    let mut samples = Vec::new();
+    samples
+        .try_reserve_exact(w * h * usize::from(components))
+        .map_err(|_| JpxError::Limit("output allocation"))?;
+    for i in 0..w * h {
+        for plane in &planes {
+            let v = plane.get(i).copied().unwrap_or(0.0) + 128.0;
+            let rounded = if v >= 0.0 { v + 0.5 } else { v - 0.5 } as i32;
+            samples.push(rounded.clamp(0, 255) as u8);
+        }
+    }
+    Ok(Image {
+        width,
+        height,
+        components,
+        samples,
+    })
+}
+
+/// 2^e as f32 for the exponents a quantization step can produce.
+fn pow2(e: i32) -> f32 {
+    let e = e.clamp(-126, 127);
+    f32::from_bits(((e + 127) as u32) << 23)
 }
 #[cfg(test)]
 mod tests;

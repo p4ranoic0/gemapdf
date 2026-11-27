@@ -248,3 +248,19 @@ fn packets_consume_whole_tile() {
         assert!(read_packets(&extra, &hdr, &mut bands).is_err());
     }
 }
+
+#[test]
+fn colr_approx_field_is_ignored() {
+    // Same file as grad-257x131 with APPROX = 1, as the scanners in the corpus write it.
+    let mut bytes = include_bytes!("../tests/fixtures/grad-257x131.jp2").to_vec();
+    let at = bytes.windows(4).position(|w| w == b"colr").unwrap() + 6;
+    assert_eq!(bytes[at], 0);
+    bytes[at] = 1;
+    let a = decode(&bytes, &DecodeOptions::default()).unwrap();
+    let b = decode(
+        include_bytes!("../tests/fixtures/grad-257x131.jp2"),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(a.samples, b.samples);
+}

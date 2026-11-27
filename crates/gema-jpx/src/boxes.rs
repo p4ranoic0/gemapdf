@@ -59,9 +59,12 @@ fn image_header(data: &[u8]) -> Result<(u32, u32, u16)> {
                     return Err(JpxError::Unsupported(Feature::Colour));
                 }
                 let mut c = Reader::new(content);
-                if c.u8()? != 1 || c.u8()? != 0 || c.u8()? != 0 {
+                // METH 1 (enumerated) and PREC 0; APPROX is only advisory (I.5.3.3) and
+                // real scanners write 1, so any value is accepted.
+                if c.u8()? != 1 || c.u8()? != 0 {
                     return Err(JpxError::Unsupported(Feature::Colour));
                 }
+                c.u8()?;
                 let space = c.u32()?;
                 c.done()?;
                 if space != 16 && space != 17 {

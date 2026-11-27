@@ -25,7 +25,6 @@ pub enum Feature {
     Colour,
     ChannelMapping,
     TileParts,
-    SampleReconstruction,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

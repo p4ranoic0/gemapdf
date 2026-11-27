@@ -1,9 +1,16 @@
-# gema-jpx (fase 1, en construcción)
+# gema-jpx
 
-Rust puro, `no_std` + `alloc`, sin dependencias normales y sin código unsafe.
-Las tareas 1–2 exponen la API final, pero `decode` devuelve explícitamente
-`Unsupported(SampleReconstruction)` para streams admitidos hasta implementar
-las tareas 3–4. No entrega muestras ficticias.
+Decodificador JPEG 2000 propio de GemaPDF, acotado al perfil que usan los
+escaneos reales: Rust puro, `no_std` + `alloc`, sin dependencias y sin código
+unsafe. Todo lo que queda fuera del perfil devuelve `Unsupported(Feature)`.
+
+Decodifica: cajas JP2 y codestream crudo; tier-2 de una capa LRCP; tier-1 con el
+decodificador MQ y las tres pasadas por plano de bits (estilo de bloque 0);
+reconstrucción en el punto medio; IDWT 9/7 por lifting; ICT; resolución reducida
+descartando niveles. Contra OpenJPEG 2.5.4 la diferencia es ≤ 1 por canal en
+todos los fixtures y niveles de descarte (`tests/oracle.rs`, local) y en las 65
+imágenes JPX del corpus privado (`tests/corpus.rs`, `#[ignore]`). En CI, sin
+OpenJPEG, `tests/robustness.rs` fija la salida decodificada.
 
 ## Fixtures y desvíos del plan
 
@@ -50,6 +57,4 @@ La matriz es de 6×3; la nota publica explícitamente `01111`, `001`, `101`
 para los tres primeros valores (1, 3, 2), compartiendo el estado del árbol.
 No se extrapola un flujo de bits para el resto de la matriz.
 
-La comprobación contra píxeles de OpenJPEG/hayro y contra el corpus pertenece
-a tareas posteriores. Estas tareas validan sintaxis, geometría y consumo de
-paquetes; no prueban todavía la reconstrucción de muestras.
+`examples/bench.rs` mide el tiempo sobre un directorio de `.jp2`.
