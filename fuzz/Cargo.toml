@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 gema-compress = { path = "../crates/gema-compress" }
 gema-edit = { path = "../crates/gema-edit" }
+gema-jpx = { path = "../crates/gema-jpx" }
 
 [[bin]]
 name = "analyze"
@@ -43,6 +44,13 @@ bench = false
 [[bin]]
 name = "arrange_pages"
 path = "fuzz_targets/arrange_pages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jpx_decode"
+path = "fuzz_targets/jpx_decode.rs"
 test = false
 doc = false
 bench = false
