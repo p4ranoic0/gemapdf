@@ -55,12 +55,16 @@
 #             techo subido por decisión de HG (2026-11-15): Reordenar conserva marcadores, destinos,
 #             enlaces, capas, XMP y estructura que pdf-lib perdía, y no deja páginas quitadas ocultas.
 #             ~25 KB son el módulo y ~14 KB la escritura con object streams. Medido en macOS;
-#             el CI (Linux) dio 1663918 en c25a117, que es el techo.
+#             el CI (Linux) dio 1663918 en c25a117.
+#   3182731   borrado en páginas con /Rotate múltiplo de 90    1664006  +88        655877 +127
+#             techo subido por decisión de HG (2026-11-27): el texto reescrito sale del archivo
+#             también en páginas giradas (9 páginas del corpus que antes sólo se tapaban).
+#             Medido en el CI (Linux), que es el techo; en macOS el mismo commit da 1664438.
 #
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1663918}"
+CEILING="${1:-1664006}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1
