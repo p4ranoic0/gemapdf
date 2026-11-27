@@ -28,3 +28,28 @@ ignorarlos: no aparecen en estos fixtures ni en el perfil del corpus.
 
 La validación del encabezado comprueba también Psot y EOC para detectar
 truncamientos aunque se haya recibido completo el encabezado principal.
+
+## Tier-2 y ajustes mínimos de interfaces
+
+`code_blocks` devuelve `Result<Vec<Band>, JpxError>` para propagar fallos de
+reserva, componentes inválidas y niveles de descarte inválidos. Produce todas
+las bandas (incluso vacías) y marca `retained` según `discard_levels`: hay que
+consumir también los paquetes descartados para comprobar el final del tile.
+`read_packets` devuelve `Result<usize, JpxError>`; la posición consumida permite
+comprobar directamente el requisito de fin exacto del cuerpo SOD. Los bytes
+sobrantes y los cuerpos truncados devuelven error. Las longitudes de todos los
+bloques del paquete se comprueban contra la entrada antes de copiar datos.
+
+El perfil de un único precinto se comprueba además por dimensiones: con
+precintos máximos y origen cero, ancho o alto mayor que 32768 requeriría varios
+precintos y devuelve `Unsupported(Precincts)`.
+
+Referencia normativa del test `tag_tree_example`: [ITU-T T.800 (08/2002),
+B.10.2, Figura B.12, pp. 54–55 y su nota](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-T.800-200208-S%21%21PDF-E&lang=e&type=items).
+La matriz es de 6×3; la nota publica explícitamente `01111`, `001`, `101`
+para los tres primeros valores (1, 3, 2), compartiendo el estado del árbol.
+No se extrapola un flujo de bits para el resto de la matriz.
+
+La comprobación contra píxeles de OpenJPEG/hayro y contra el corpus pertenece
+a tareas posteriores. Estas tareas validan sintaxis, geometría y consumo de
+paquetes; no prueban todavía la reconstrucción de muestras.

@@ -1,0 +1,203 @@
+gema-jpx Tasks 1–2: evidencia real de ejecución
+Baseline: 461 passed, 0 failed, 1 ignored.
+Task 1: 14028da — feat(jpx): cajas JP2 y marcadores del codestream
+Task 2: feat(jpx): tier-2, árboles de etiquetas y paquetes
+Sin nuevas dependencias. Cero dependencias normales en gema-jpx.
+Ver README.md para desvíos y alcance pendiente.
+
+Baseline: cargo test --workspace
+test tests::json_error_mode_is_only_for_remove_text ... ok
+test tests::json_mode_stops_at_double_dash_and_accepts_repetition ... ok
+test tests::parses_id_page_and_measures_with_page_base_one ... ok
+test tests::rejects_empty_and_duplicate_ids ... ok
+test tests::rejects_malformed_regions ... ok
+test tests::compress_cli_accepts_font_subsetting ... ok
+test tests::compress_cli_rejects_unknown_signature_policy ... ok
+test tests::compress_cli_accepts_image_deduplication ... ok
+test tests::compress_cli_accepts_memory_limits ... ok
+test tests::compress_cli_defaults_to_flatten_signatures ... ok
+test tests::compress_cli_accepts_all_signature_policies ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 227 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.91s
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+test result: ok. 145 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test tests::js_grayscale_mapea ... ok
+test tests::options_mapper_carries_image_deduplication ... ok
+test tests::options_mapper_carries_font_subsetting ... ok
+test tests::options_mapper_carries_memory_limits ... ok
+test tests::options_mapper_applies_overrides_and_signatures ... ok
+test tests::options_mapper_carries_transcode_knobs ... ok
+test tests::maps_profile_strings ... ok
+test tests::options_mapper_defaults_match_core_defaults ... ok
+test tests::options_mapper_rejects_unknown_values ... ok
+test tests::phase_maps_to_js_names_and_progress ... ok
+test tests::report_mapper_aggregates_actions_and_warnings ... ok
+test tests::strict_report_makes_the_block_explicit ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Task 1 rojo: cargo test -p gema-jpx
+test tests::truncated_headers_error ... ok
+test tests::raw_codestream_and_jp2_both_accepted ... FAILED
+test tests::parses_siz_cod_qcd_of_profile_fixtures ... FAILED
+test tests::out_of_profile_is_unsupported ... FAILED
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Task 1 verde: cargo test -p gema-jpx
+test tests::parses_siz_cod_qcd_of_profile_fixtures ... ok
+test tests::raw_codestream_and_jp2_both_accepted ... ok
+test tests::out_of_profile_is_unsupported ... ok
+test tests::truncated_headers_error ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Task 1: cargo test --workspace
+test tests::json_mode_stops_at_double_dash_and_accepts_repetition ... ok
+test tests::json_error_mode_is_only_for_remove_text ... ok
+test tests::parses_id_page_and_measures_with_page_base_one ... ok
+test tests::rejects_empty_and_duplicate_ids ... ok
+test tests::rejects_malformed_regions ... ok
+test tests::compress_cli_rejects_unknown_signature_policy ... ok
+test tests::compress_cli_defaults_to_flatten_signatures ... ok
+test tests::compress_cli_accepts_image_deduplication ... ok
+test tests::compress_cli_accepts_font_subsetting ... ok
+test tests::compress_cli_accepts_memory_limits ... ok
+test tests::compress_cli_accepts_all_signature_policies ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 227 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.71s
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+test result: ok. 145 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test tests::parses_siz_cod_qcd_of_profile_fixtures ... ok
+test tests::out_of_profile_is_unsupported ... ok
+test tests::raw_codestream_and_jp2_both_accepted ... ok
+test tests::truncated_headers_error ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test tests::js_grayscale_mapea ... ok
+test tests::maps_profile_strings ... ok
+test tests::options_mapper_carries_font_subsetting ... ok
+test tests::options_mapper_carries_memory_limits ... ok
+test tests::options_mapper_carries_transcode_knobs ... ok
+test tests::options_mapper_applies_overrides_and_signatures ... ok
+test tests::options_mapper_carries_image_deduplication ... ok
+test tests::options_mapper_defaults_match_core_defaults ... ok
+test tests::options_mapper_rejects_unknown_values ... ok
+test tests::phase_maps_to_js_names_and_progress ... ok
+test tests::report_mapper_aggregates_actions_and_warnings ... ok
+test tests::strict_report_makes_the_block_explicit ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Task 2 rojo: cargo test -p gema-jpx
+test tests::parses_siz_cod_qcd_of_profile_fixtures ... ok
+test tests::raw_codestream_and_jp2_both_accepted ... ok
+test tests::out_of_profile_is_unsupported ... ok
+test tests::tag_tree_example ... FAILED
+test tests::packets_consume_whole_tile ... FAILED
+test tests::geometry_matches_dimensions ... FAILED
+test tests::truncated_headers_error ... ok
+test result: FAILED. 4 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+Task 2 verde: cargo test -p gema-jpx
+test tests::tag_tree_example ... ok
+test tests::out_of_profile_is_unsupported ... ok
+test tier2::tests::packet_lengths_are_bounded_before_copying ... ok
+test tier2::tests::coding_pass_codewords_and_stuffing ... ok
+test tests::parses_siz_cod_qcd_of_profile_fixtures ... ok
+test tier2::tests::empty_packets_and_absent_blocks ... ok
+test tests::raw_codestream_and_jp2_both_accepted ... ok
+test tests::geometry_matches_dimensions ... ok
+test tests::packets_consume_whole_tile ... ok
+test tests::truncated_headers_error ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Task 2: cargo test --workspace
+test tests::parses_id_page_and_measures_with_page_base_one ... ok
+test tests::json_mode_stops_at_double_dash_and_accepts_repetition ... ok
+test tests::rejects_empty_and_duplicate_ids ... ok
+test tests::json_error_mode_is_only_for_remove_text ... ok
+test tests::rejects_malformed_regions ... ok
+test tests::compress_cli_defaults_to_flatten_signatures ... ok
+test tests::compress_cli_rejects_unknown_signature_policy ... ok
+test tests::compress_cli_accepts_font_subsetting ... ok
+test tests::compress_cli_accepts_memory_limits ... ok
+test tests::compress_cli_accepts_image_deduplication ... ok
+test tests::compress_cli_accepts_all_signature_policies ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 227 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.90s
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+test result: ok. 145 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test tier2::tests::coding_pass_codewords_and_stuffing ... ok
+test tests::tag_tree_example ... ok
+test tests::out_of_profile_is_unsupported ... ok
+test tests::parses_siz_cod_qcd_of_profile_fixtures ... ok
+test tier2::tests::packet_lengths_are_bounded_before_copying ... ok
+test tests::raw_codestream_and_jp2_both_accepted ... ok
+test tier2::tests::empty_packets_and_absent_blocks ... ok
+test tests::geometry_matches_dimensions ... ok
+test tests::truncated_headers_error ... ok
+test tests::packets_consume_whole_tile ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test tests::options_mapper_carries_font_subsetting ... ok
+test tests::options_mapper_carries_image_deduplication ... ok
+test tests::options_mapper_defaults_match_core_defaults ... ok
+test tests::options_mapper_carries_memory_limits ... ok
+test tests::maps_profile_strings ... ok
+test tests::options_mapper_applies_overrides_and_signatures ... ok
+test tests::js_grayscale_mapea ... ok
+test tests::options_mapper_rejects_unknown_values ... ok
+test tests::options_mapper_carries_transcode_knobs ... ok
+test tests::phase_maps_to_js_names_and_progress ... ok
+test tests::report_mapper_aggregates_actions_and_warnings ... ok
+test tests::strict_report_makes_the_block_explicit ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+task1: cargo clippy --workspace --all-targets -- -D warnings: exit 0
+cargo fmt --check: exit 0
+cargo deny check: exit 0
+advisories ok, bans ok, licenses ok, sources ok
+
+task2: cargo clippy --workspace --all-targets -- -D warnings: exit 0
+cargo fmt --check: exit 0
+cargo deny check: exit 0
+advisories ok, bans ok, licenses ok, sources ok
+
+Fixtures: regeneración byte a byte idéntica, OpenJPEG 2.5.4.
+grad-257x131.jp2: 5004 bytes
+gray-200x100.jp2: 980 bytes
+layers.jp2: 10049 bytes
+rev53.jp2: 4904 bytes
+rpcl.jp2: 5004 bytes
+sop.jp2: 5044 bytes
+text-640x480.jp2: 46016 bytes
+tiles.jp2: 5401 bytes
+tiny-1x1.jp2: 226 bytes
+wide-65x1.jp2: 242 bytes
+Total: 82870 bytes
