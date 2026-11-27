@@ -3,7 +3,7 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.11.0 — 2026-11-27
 
 ### Changed
 
@@ -11,6 +11,15 @@ All notable changes to GemaPDF are documented in this file. The project follows
   A glyph qualifies when it is upright in user space or upright as the page is
   displayed; regions stay in user space. `/UserUnit`, off-origin boxes and other
   rotations are still skipped.
+- `cargo deny` ignores RUSTSEC-2026-0543 (chrono unmaintained), which only
+  reaches the build through `lopdf` 0.43 and has no upgrade available.
+
+### Validation
+
+- On a private corpus, pages without `/Rotate` give byte-identical output to
+  0.10.0 for the same regions. On rotated pages with text, the requested words
+  are removed and every other glyph keeps its code and position.
+- The wasm artifact grows 88 bytes.
 
 ## 0.10.0 — 2026-11-15
 
