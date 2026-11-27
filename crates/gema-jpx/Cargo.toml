@@ -1,0 +1,10 @@
+[package]
+name = "gema-jpx"
+description = "Scoped, dependency-free JPEG 2000 decoder"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

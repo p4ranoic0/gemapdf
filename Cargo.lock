@@ -581,6 +581,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "gema-jpx"
+version = "0.11.0"
+
+[[package]]
 name = "gema-wasm"
 version = "0.11.0"
 dependencies = [

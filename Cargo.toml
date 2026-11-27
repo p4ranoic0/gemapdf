@@ -5,6 +5,7 @@ members = [
     "crates/gema-edit",
     "crates/gema-wasm",
     "crates/gema-cli",
+    "crates/gema-jpx",
 ]
 exclude = ["fuzz"]
 
