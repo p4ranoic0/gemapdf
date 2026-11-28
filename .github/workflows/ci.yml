@@ -44,6 +44,32 @@ jobs:
       - run: cargo clippy -p gema-compress --all-targets --features telemetry -- -D warnings
       - run: cargo clippy -p gema-edit --all-targets --no-default-features -- -D warnings
       - run: cargo clippy -p gema-edit --all-targets --features serde -- -D warnings
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
+      - run: cargo doc --workspace --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+  semver:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks
+          fallback: none
+      # Sin --baseline-*: compara contra la última versión publicada en crates.io.
+      - run: cargo semver-checks -p gema-compress -p gema-edit -p gema-jpx --all-features
   test:
     runs-on: ubuntu-latest
     steps:
@@ -52,6 +78,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ hashFiles('Cargo.toml') }}
+      - name: instalar el oráculo OpenJPEG
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenjp2-tools
       - run: cargo test -p gema-compress --no-default-features
       # variante con el modo perceptual (feature opcional, spec 2026-07-11)
       - run: cargo test -p gema-compress --features perceptual
@@ -64,7 +94,7 @@ jobs:
       - run: cargo test -p gema-edit --features serde
       - run: cargo test -p gema-cli
       - run: cargo test -p gema-wasm
-      - run: cargo test -p gema-jpx
+      - run: cargo test -p gema-jpx -- --nocapture
   wasm:
     runs-on: ubuntu-latest
     steps:

@@ -13,6 +13,9 @@ categories = ["text-processing", "wasm"]
 # publicado. `include` deja fuera todo lo que no se enumere acá.
 include = ["src/**", "THIRD_PARTY_NOTICES.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [features]
 default = []
 # Deriva Serialize/Deserialize en los tipos del informe. Apagado por default

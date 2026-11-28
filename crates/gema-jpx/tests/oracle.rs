@@ -13,10 +13,19 @@ const PROFILE: &[&str] = &[
 ];
 
 fn tool() -> Option<PathBuf> {
-    let path = std::env::var_os("OPJ_DECOMPRESS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/opt/homebrew/bin/opj_decompress"));
-    path.exists().then_some(path)
+    if let Some(path) = std::env::var_os("OPJ_DECOMPRESS") {
+        let path = PathBuf::from(path);
+        return path.exists().then_some(path);
+    }
+    let homebrew = PathBuf::from("/opt/homebrew/bin/opj_decompress");
+    if homebrew.is_file() {
+        return Some(homebrew);
+    }
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join("opj_decompress"))
+            .find(|path| path.is_file())
+    })
 }
 
 fn fixture(name: &str) -> PathBuf {

@@ -23,6 +23,9 @@ exclude = [
 keywords = ["pdf", "compression", "wasm"]
 categories = ["compression", "parser-implementations"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [[example]]
 name = "usage_report"
 path = "examples/usage_report.rs"
