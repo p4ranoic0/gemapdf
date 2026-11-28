@@ -227,7 +227,8 @@ sys.exit(0 if json.load(open(sys.argv[1]))["version"] == sys.argv[2] else 1)' "$
     run git worktree add --detach "$worktree" origin/npm
     for file in "${files[@]}"; do run cp "$pkg/$file" "$worktree/$file"; done
     run git -C "$worktree" add -- "${files[@]}"
-    run git -C "$worktree" commit "${message_args[@]}"
+    # La rama npm no tiene Cargo.toml: el hook de pre-commit (Rust) del repo falla ahí.
+    run git -C "$worktree" -c core.hooksPath=/dev/null commit "${message_args[@]}"
     run git -C "$worktree" tag -a "$wasm_tag" -m "gema-wasm $version"
     run git -C "$worktree" push origin HEAD:refs/heads/npm "refs/tags/$wasm_tag"
     run git worktree remove "$worktree"
