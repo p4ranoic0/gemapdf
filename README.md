@@ -63,33 +63,42 @@ GPL/AGPL code anywhere in the tree. The payoff:
 ## What it actually does (honest, measured claims)
 
 GemaPDF compresses the *images* inside a PDF — that's where nearly all the
-recoverable size lives in real-world documents (scans, reports, forms). It
-does **not** currently touch page-level content (fonts, glyph outlines,
-non-image content streams beyond `save_modern`'s object/xref-stream packing).
+recoverable size lives in real-world documents (scans, reports, forms). Its
+pipeline:
 
-Measured on a real corpus (see `docs/USAGE-ANALYSIS.md` for the full v1
-report, `docs/USAGE-ANALYSIS-v2.md` for the v2.0 measurement, and
-`crates/gema-compress/examples/usage_report.rs`, the harness used to produce
-these numbers):
+- a CTM-based effective-DPI downsampler (the target DPI comes from the profile
+  or from `image_dpi`);
+- decoding of DCT (JPEG), FlateDecode (PNG/TIFF predictors, `ASCIIHex`,
+  `ASCII85`, `RunLength`) and, since 0.12.0, `/JPXDecode` images in the scanner
+  profile covered by `gema-jpx`; `Indexed`, `ICCBased` and `DeviceCMYK` color
+  spaces are supported;
+- JPEG re-encoding, with gray sources kept as single-channel luma and separate
+  `transcode_dpi`/`transcode_quality` knobs for scans that arrive lossless;
+- Flate recompression of non-image streams (`recompress_streams`) and
+  object/xref-stream packing on save.
 
-- **v1** (recompress-only, no real DPI downsampling, DCT/PNG images only):
-  ~3.7–8.1% size reduction on a 31-PDF / ~283 MB real-document corpus. The
-  95% of images that stayed untouched were split between "already efficient"
-  (`Kept`) and formats the decoder couldn't open yet — 16.8% were `Skipped`
-  (FlateDecode-raw scans, CCITT/JBIG2, JPX).
-- **v2.0** (this codebase today) adds: a real CTM-based effective-DPI
-  downsampler (v1's DPI estimate was inert — 0 downsamples in 5,799 images;
-  v2.0 actually fires), FlateDecode image decoding (raw zlib pixel data with
-  PNG/TIFF predictor de-filtering, plus `ASCIIHex`/`ASCII85`/`RunLength`
-  de-chaining), `Indexed`/`ICCBased`/`DeviceCMYK` colorspace support, and
-  gray→luma JPEG output (grayscale scans no longer get inflated to 3-channel
-  RGB before re-encoding). Measured on a 37-PDF real-document corpus (see
-  [`docs/USAGE-ANALYSIS-v2.md`](docs/USAGE-ANALYSIS-v2.md) — a different,
-  newer corpus than the v1 analysis, so the two numbers aren't a strict
-  apples-to-apples before/after) this brings the *global* output/input ratio
-  to **64.7%** (~35% reduction) — a large jump from v1's single-digit
-  percentages, driven mostly by downsampling actually firing on high-DPI
-  scanned content (1,842 images downsampled in that corpus).
+Two opt-ins reach beyond image data, both off by default so that default output
+does not change:
+
+- `dedupe_images` collapses byte-identical image XObjects whose render semantics
+  match (since 0.8.2 the comparison is by resolved value);
+- `subset_fonts` (since 0.8.0, extended in 0.8.1) shrinks embedded TrueType
+  `CIDFontType2` programs while keeping their glyph IDs, so text positions and
+  extraction are unchanged. Fonts reachable from `/AcroForm/DR`, `/DA` or
+  unresolved resources are left untouched.
+
+Without those flags fonts, glyph outlines and page content streams are not
+modified.
+
+Compression figures depend heavily on the document: scans with high-DPI
+rasters shrink a lot, text-only PDFs hardly at all. The reduction numbers
+published so far were measured on a private corpus of real documents and are
+historical, not a statement about the current release: v1 (2026-06-29, 31 PDFs)
+gave 3.7-8.1% reduction, and v2.0 (2026-07-05, 37 PDFs, `ebook`) a global
+output/input ratio of 64.7%; see [`docs/USAGE-ANALYSIS.md`](docs/USAGE-ANALYSIS.md)
+and [`docs/USAGE-ANALYSIS-v2.md`](docs/USAGE-ANALYSIS-v2.md). *Public benchmark
+pending:* it will be run on public-domain PDFs so that anyone can reproduce it.
+
 - **Visible signature preservation:** `SignaturePolicy::Flatten` is the product
   default. It embeds visible signatures and seals into page content so they
   remain visible in the compressed PDF; cryptographic validity is lost because
@@ -101,9 +110,9 @@ these numbers):
   recompressing the color data without also handling the mask would either
   discard the alpha channel or orphan the mask XObject.
 
-What it doesn't do yet — CCITT/JBIG2 decoding, JPEG 2000 outside the scanner
-profile that `gema-jpx` covers, a document-level JBIG2
-symbol dictionary for repeated letterheads/stamps, Form XObject DPI recursion —
+What it doesn't do yet — CCITT/JBIG2 decoding (those images stay `Skipped`),
+JPEG 2000 outside the scanner profile that `gema-jpx` covers, a document-level
+JBIG2 symbol dictionary for repeated letterheads/stamps, Form XObject DPI recursion —
 is tracked honestly in
 [`TODO-v2.md`](TODO-v2.md). Perceptual (JND) quality selection is available as
 an experimental, native-only CLI feature via `--quality-target`. The fuller
@@ -112,14 +121,14 @@ design rationale
 "high-compression" native-only mode looks like) is in
 [`docs/V2-DESIGN.md`](docs/V2-DESIGN.md).
 
-## The four crates
+## The five crates
 
 | Crate | What it is | Targets |
 |---|---|---|
 | [`gema-compress`](crates/gema-compress) | The compression engine: PDF parsing (via `lopdf`), image decode/downsample/recompress pipeline, progress reporting. | `wasm32-unknown-unknown` + native |
 | [`gema-edit`](crates/gema-edit) | Removes glyphs, replaces text inside content streams, and reports residual risks and inspection gaps; it is not a redaction primitive. Selects, orders and rotates pages in place. | native + `wasm32-unknown-unknown` |
 | [`gema-jpx`](crates/gema-jpx) | JPEG 2000 decoder for the scanner profile (one tile, one layer, LRCP, 9/7, 8-bit gray or RGB), with reduced-resolution decoding. No dependencies, `no_std`. | `wasm32-unknown-unknown` + native |
-| [`gema-cli`](crates/gema-cli) | `gema` binary: compress/analyze a PDF and run `remove-text` from the command line. | native |
+| [`gema-cli`](crates/gema-cli) | `gema` binary: `compress` and `analyze` a PDF, and `remove-text` from the command line. | native |
 | [`gema-wasm`](crates/gema-wasm) | `wasm-bindgen` bindings exposing `compress`, `analyze`, `compress_with_report`, `replace_text_glyphs`, and `arrange_pages` to JS. | `wasm32-unknown-unknown` |
 
 ## Usage
@@ -151,13 +160,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Two runnable examples live in the repository and ship in the published crates:
+[`compress.rs`](crates/gema-compress/examples/compress.rs) and
+[`edit.rs`](crates/gema-edit/examples/edit.rs). Both build a small synthetic PDF
+when run without arguments:
+
+```sh
+cargo run -p gema-compress --example compress                 # synthetic PDF
+cargo run --release -p gema-compress --example compress -- in.pdf screen out.pdf
+cargo run -p gema-edit --example edit                         # arrange_pages demo
+```
+
 `CompressOptions` lets you override the per-profile defaults
-(`image_dpi`, `jpeg_quality`), choose the signature policy
+(`image_dpi`, `jpeg_quality`, and `transcode_dpi`/`transcode_quality` for
+lossless scans), choose the signature policy
 (`SignaturePolicy::Flatten` — the default —, `Strict`, or the advanced
 `Ignore` policy), and toggle
 `downsample`/`recompress_streams`/`remove_metadata`. The opt-in
 `dedupe_images` flag collapses byte-identical image XObjects when their render
-semantics match; signature/seal images and transparency masks are excluded.
+semantics match; signature/seal images and transparency masks are excluded. The
+opt-in `subset_fonts` flag subsets embedded TrueType CID fonts, keeping glyph IDs.
 The opt-in `grayscale: true` option converts eligible color image XObjects to
 rounded luma (`0.30 R + 0.59 G + 0.11 B`) at the same dimensions as color output.
 Text and vectors keep their colors. Color images that color mode would keep
@@ -190,6 +212,28 @@ is checked cooperatively between phases and image batches, never midway through
 encoding an image. Cancellation returns `GemaError::Cancelled`; no partial
 output is returned as a successful result.
 
+### Rust (`gema-edit`)
+
+```rust
+use gema_edit::{arrange_pages, EditOptions, PageSpec, Rotation};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let input = std::fs::read("input.pdf")?;
+    // Keep page 3 (rotated 90 degrees clockwise), then page 1; drop the rest.
+    let plan = [
+        PageSpec { source: 2, rotate: Rotation::R90 },
+        PageSpec { source: 0, rotate: Rotation::R0 },
+    ];
+    let result = arrange_pages(&input, &plan, &EditOptions::default())?;
+    std::fs::write("output.pdf", &result.output)?;
+    println!("{} pages out, dropped {:?}", result.report.pages_out, result.report.dropped);
+    Ok(())
+}
+```
+
+`remove_text_glyphs` and `replace_text_glyphs` follow the same shape; see
+[`edit.rs`](crates/gema-edit/examples/edit.rs) for a runnable version.
+
 ### CLI (`gema-cli`)
 
 ```sh
@@ -209,6 +253,12 @@ gema compress in.pdf out.pdf --grayscale --json
 
 # Collapse repeated byte-identical letterheads/stamps when safe:
 gema compress in.pdf out.pdf --dedupe-images
+
+# Subset embedded TrueType CID fonts (glyph IDs are kept):
+gema compress in.pdf out.pdf --subset-fonts
+
+# Separate DPI/quality for scans that arrive lossless (Flate):
+gema compress in.pdf out.pdf --transcode-dpi 110 --transcode-quality 30
 
 gema analyze in.pdf
 ```
@@ -294,7 +344,12 @@ bytes, no report/options/progress — kept for a simpler v1-style call) and
 count and signature status before the user commits to compressing).
 
 The WASM options also accept `grayscale: true`, with the same image-only
-conversion and residual reporting as the Rust API and CLI.
+conversion and residual reporting as the Rust API and CLI, and `subset_fonts`
+(see above).
+
+`replace_text_glyphs(input, replacements)` swaps text inside regions of a page's
+content stream and returns `{ output, report }`; like `remove_text_glyphs`, it
+is not a redaction primitive.
 
 `arrange_pages(input, plan)` keeps, orders and rotates pages of one document:
 `plan` is an array of `{ source, rotate? }` (0-based page index; `"r0"`,

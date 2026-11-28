@@ -27,6 +27,10 @@ categories = ["compression", "parser-implementations"]
 all-features = true
 
 [[example]]
+name = "compress"
+path = "examples/compress.rs"
+
+[[example]]
 name = "usage_report"
 path = "examples/usage_report.rs"
 required-features = ["telemetry"]
