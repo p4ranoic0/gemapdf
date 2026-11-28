@@ -3,7 +3,7 @@
 > Registro durable de los levers investigados que requieren inversión grande.
 > Cada entrada lleva payoff MEDIDO (no estimado) donde existe, riesgo, y los
 > bloques de construcción con sus licencias (constraint del proyecto: sin AGPL).
-> Estado al 2026-08-29.
+> Estado al 2026-08-29; el sitio y §4 actualizados al 2026-11-28 (0.12.0).
 
 ## Estado actual (para ubicarse)
 
@@ -13,7 +13,7 @@ Ramas vivas: `main` (código) y `npm` (distribución generada por `wasm-pack`,
 sin fuente). `v2.0-levers`, `v2.0-portable` y `exp/save-modern` son anclas
 históricas: no se les commitea.
 
-Qué corre hoy en **henrrygarcia.com** — **gema-wasm 0.7.0** (tag `wasm-v0.7.0`,
+Qué corre hoy en **henrrygarcia.com** — **gema-wasm 0.12.0** (tag `wasm-v0.12.0`,
 rama `npm`), **único motor** desde el 2026-09-17: Ghostscript salió del sitio
 (queda sólo en `scripts/gs-reference.mjs` del portfolio, para el benchmark). El
 editor usa además `remove_text_glyphs` y el informe v1.
@@ -444,6 +444,10 @@ La medición barata que quedaba al lado de estas dos, el marginal de `dedupe_ima
 2026-09-23 y dio **0 bytes** (ver «Deduplicación conservadora de imágenes» en §1).
 
 ## 4. JPX / JPEG2000 (mejor códec dentro del estándar PDF)
+
+**Decodificar: hecho en 0.12.0 (2026-11-28).** El crate propio `gema-jpx` (Rust puro, sin dependencias, `no_std`)
+decodifica el perfil de los escáneres y `gema-compress` recodifica esas imágenes a JPEG como cualquier escaneo. Lo que
+sigue abierto abajo es **codificar** a JPX como formato de salida.
 
 Wavelets, sin artefactos de bloque, ~20-30% mejor que JPEG a la misma calidad,
 `/JPXDecode` es PDF 1.5 estándar. **Bloqueador:** ecosistema de encoders en
