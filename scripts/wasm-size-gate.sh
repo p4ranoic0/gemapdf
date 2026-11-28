@@ -68,10 +68,14 @@
 #             Medido en macOS (2026-11-28), Rust 1.97.1. Base local antes del cambio:
 #             1699886 crudo / 671656 gzip-9; reducción local: 23858 / 13539 bytes.
 #
+#   3a98ff8   release 0.12.1 (lopdf sin features)              1676042  +14        658185 +68
+#             techo subido por decisión de HG (2026-11-28): +14 B del artefacto de la 0.12.1 medido en
+#             macOS desde el checkout principal; el CI da ~480 bytes menos.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1676028}"
+CEILING="${1:-1676042}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1
