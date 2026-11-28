@@ -44,7 +44,7 @@
 #             techo subido por decisión de HG (2026-10-06): el subsetting llega a los PDF con
 #             formularios (−0,78 MB y −1,03 MB en los dos documentos que perdían contra Ghostscript).
 #   (0.8.2)   dedupe de imágenes por valor canónico          1574732   +6942     625700  +2352
-#             techo subido por decisión de HG (2026-10-06): archivo diferencia 1 20,65 → 14,39 MB
+#             techo subido por decisión de HG (2026-10-06): doc-B1 20,65 → 14,39 MB
 #             (ebook), con render idéntico en poppler y pdf.js.
 #   2a42dcc   modo gris de imágenes (0.9.0)                  1608557  +33825     638465 +12765
 #             techo subido por decisión de HG (2026-11-14): −5,23 % frente al modo color sin

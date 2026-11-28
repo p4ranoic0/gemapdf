@@ -71,10 +71,10 @@ por imagen de búsqueda, dominado por ~7 pasos de encode+SSIM2).
 3. **Proxy más chico para el scoring** (0.25 MPx vs 1 MPx). ✅ **HECHO**
    (2026-07-17). Medido a τ65/90dpi contra gema v2.0 (q fija 45) y producción
    Ghostscript:
-   - **CPU (user)**: doc-A 87→47s, expediente 53→27s, doc-F 7.5→3.3s —
+   - **CPU (user)**: doc-A 87→47s, doc-C 53→27s, doc-F 7.5→3.3s —
      ~**2× menos**, y es el único lever que también sirve al Beta wasm.
    - **Tamaño**: MENOR en todo el corpus (doc-A 13.45→10.55 MB −21.6%;
-     expediente 7.08→5.73 −19%). vs producción Ghostscript (único par real,
+     doc-C 7.08→5.73 −19%). vs producción Ghostscript (único par real,
      doc-A 18.3 MB): τ65@0.25MPx da **10.55 MB, −42%**.
    - **⚠️ Corre la escala de τ**: el proxy borroso puntúa más benévolo → al
      mismo τ pasa una q menor. τ65@0.25MPx ≈ vara más baja que τ65@1MPx.
@@ -82,8 +82,8 @@ por imagen de búsqueda, dominado por ~7 pasos de encode+SSIM2).
      printer 85** — mayor τ con tamaño ≤ q fija del perfil sobre 3 docs, con
      margen; gate visual pasado. Detalle en spec §3 y baseline de la skill.
    - **Gate visual**: PASADO — peor página de doc-A (p151, −27.6%: manuscrita,
-     sello ministerio y firmas legibles) y sello tenue de expediente p98.
-   - **Gate CPU 2.5× vs fija**: expediente 2.96×, prueba 2.93× (rozando);
+     sello ministerio y firmas legibles) y sello tenue de doc-C p98.
+   - **Gate CPU 2.5× vs fija**: doc-C 2.96×, doc-E 2.93× (rozando);
      doc-A 14× (patológico: 218 imágenes elegibles). El proxy solo no
      desbloquea la promoción universal; sí deja el modo ~2× más barato y
      estrictamente mejor en tamaño.
@@ -188,7 +188,7 @@ y WASM lo exponen explícitamente como estimación. En compresión comparte la
 misma pasada de content streams usada para calcular DPI efectivo.
 
 Medición sobre el corpus actual: 10/11 documentos dieron `true`; el único
-`false` fue `archivo muy grande de comprimir`, el caso predominantemente
+`false` fue `doc-G`, el caso predominantemente
 vectorial. Esto caracteriza la heurística, no sustituye una etiqueta humana
 por página.
 
@@ -305,8 +305,8 @@ Ghostscript: 90/q45 = 6.61 MB (firma por debajo de producción) · 90/q65 =
 pág. 11 mide 787×1210 sobre 515.231 pt; el Beta le daba 90.
 
 `transcode_dpi` / `transcode_quality` (opt-in, `None` = inerte) aplican sólo
-cuando la fuente llegó sin pérdida Y sale como JPEG. Con 110/30: ad2 6.61→7.23,
-ad3 7.45→**7.23** (más chico Y mejor), doc-D 7.94→8.05; doc-A,
+cuando la fuente llegó sin pérdida Y sale como JPEG. Con 110/30: doc-B2 6.61→7.23,
+doc-B3 7.45→**7.23** (más chico Y mejor), doc-D 7.94→8.05; doc-A,
 doc-C, doc-E y doc-B1 **byte-idénticos**.
 
 **Sólo aplica a `ebook`.** Los otros dos perfiles se midieron el 2026-07-26 y
@@ -462,12 +462,12 @@ GID** (vacía contornos no usados, arrastra componentes de compuestos) y deja s�
 (`head hhea maxp loca glyf hmtx cvt fpgm prep OS/2 cmap post` formato 3). Se abstiene ante `/AcroForm/DR`, `/DA` o
 recursos no resueltos. Commits `fded53d`…`1b416de`.
 
-Por qué la lista blanca: en `archivo muy grande de comprimir.pdf` el peso de los 100 programas era GPOS 35 %, GSUB 19 %,
+Por qué la lista blanca: en `doc-G.pdf` el peso de los 100 programas era GPOS 35 %, GSUB 19 %,
 hdmx 15 % y **glyf sólo 11,7 %**; vaciar contornos solo ahorraba 0,44 MB.
 
 Medido (perfil `ebook`, 13 originales del corpus):
-- `archivo muy grande de comprimir.pdf`: **42,37 → 37,01 MB (−5,37 MB)**; Ghostscript 34,12 MB (brecha 8,3 → 2,9 MB).
-- Otros 4 documentos bajan 0,01–0,08 MB; `archivo diferencia 1` (AcroForm) se abstiene; 7 sin cambio.
+- `doc-G.pdf`: **42,37 → 37,01 MB (−5,37 MB)**; Ghostscript 34,12 MB (brecha 8,3 → 2,9 MB).
+- Otros 4 documentos bajan 0,01–0,08 MB; `doc-B1` (AcroForm) se abstiene; 7 sin cambio.
 - **Render idéntico**: 727 páginas con `pdftoppm -r 72 -gray`, diferencia máxima **0**; pdf.js en 26 páginas, diferencia 0.
 - **Texto idéntico** (`pdftotext` y `getTextContent`).
 - Con la opción apagada, salida **byte a byte igual** a `main` previo en los 13 documentos. `cargo test --workspace` 391/391.
@@ -483,8 +483,8 @@ simples y CFF siguen fuera (≈0,3 MB en el corpus).
   su grupo `/G`; el SHA-256 del stream crudo prueba que **7 de 8 salen
   byte-idénticas** (recomprimirlas no ganaba bytes y el pipeline conserva el
   original) y **1 sí se recomprime con pérdida**: `2897 0 R`,
-  `c250878152f5a42b…` → `bd690671fdece487…` (`archivo muy grande de
-  comprimir.pdf`, pág 61: 18,736 → 17,940 B). En esa página, renderizada con
+  `c250878152f5a42b…` → `bd690671fdece487…` (`doc-G.pdf`, pág 61:
+  18,736 → 17,940 B). En esa página, renderizada con
   `pdftoppm` a 100 dpi, la comparación subpíxel dio delta máximo 1/255, 0.06% de
   subpíxeles tocados y ninguno con delta > 2. Es la única máscara modificada del
   corpus, por lo que el ensayo cubre el único caso afectado, pero no permite
