@@ -3,6 +3,38 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.12.0 — 2026-11-28
+
+### Added
+
+- `gema-jpx`, a new crate: GemaPDF's own JPEG 2000 decoder, with no
+  dependencies, `no_std` and no unsafe code. It decodes the profile that
+  scanners write into PDFs (JP2 or raw codestream; one or three 8-bit
+  components; one tile and one layer; LRCP; 64×64 code-blocks; 9/7 wavelet;
+  ICT) and can decode at a reduced resolution. Anything else returns
+  `Unsupported` with the feature that is missing.
+
+### Changed
+
+- `gema-compress` recompresses `/JPXDecode` images in that profile like any
+  other scan: downsampling to the effective DPI and JPEG output. When
+  downsampling allows it, the image is decoded directly at a reduced
+  resolution. Images outside the profile, and images whose PDF dictionary
+  changes the codestream (`/Decode`, `/SMaskInData`, a color space other than
+  RGB, gray or ICC with 1 or 3 components, or dimensions that do not match), are
+  still kept untouched with `ImageSkipReason::Jpx`.
+
+### Validation
+
+- `gema-jpx` matches OpenJPEG 2.5.4 within 1 per channel on every fixture and on
+  65 JPX images from real scanned documents. Decoding at a reduced resolution
+  gives the same compressed output as decoding in full and then downsampling,
+  about three times faster.
+- On a private 39 MB document whose weight was 25 MB of JPX scans, the `ebook`
+  level of the web tool goes from about 28 MB to 9.5 MB, with the scanned text
+  still legible.
+- The wasm artifact grows 35,985 bytes (15,785 with `gzip -9`).
+
 ## 0.11.0 — 2026-11-27
 
 ### Changed

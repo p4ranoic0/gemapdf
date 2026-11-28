@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "gema-cli"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "clap",
  "gema-compress",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "gema-compress"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "fax",
  "flate2",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "gema-edit"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "flate2",
  "lopdf",
@@ -583,11 +583,11 @@ dependencies = [
 
 [[package]]
 name = "gema-jpx"
-version = "0.11.0"
+version = "0.12.0"
 
 [[package]]
 name = "gema-wasm"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "gema-compress",
  "gema-edit",
