@@ -79,6 +79,8 @@ pub mod telemetry;
 pub(crate) mod flatten;
 pub(crate) mod signatures;
 
+mod lexical;
+
 mod rewrite;
 
 mod progress;

@@ -359,16 +359,49 @@ pub(crate) const REFLATE_MAX_RAW: u64 = 256 * 1024 * 1024; // 256 MiB
 /// sustituye la capa Flate por otra que inflada produce exactamente los mismos
 /// bytes. El dict (incluido `/DecodeParms`) no se toca, así que el predictor
 /// sigue operando sobre la misma entrada.
+#[cfg(test)]
 pub fn reflate_streams(doc: &mut Document, max_raw_bytes: u64) -> usize {
+    reflate_streams_normalizing(doc, max_raw_bytes, &HashSet::new())
+}
+
+/// Ids de los content streams que admiten la normalización léxica: los
+/// `/Contents` de cada página (cada stream del array por separado, nunca
+/// fundidos: tras el dedupe varias páginas pueden compartir uno) y los Form
+/// XObjects. Un stream se procesa una sola vez por id y su cambio vale para
+/// todos sus usuarios, porque sólo es léxico.
+fn content_stream_ids(doc: &Document) -> HashSet<ObjectId> {
+    let mut ids = HashSet::new();
+    for page_id in doc.get_pages().into_values() {
+        ids.extend(doc.get_page_contents(page_id));
+    }
+    for (&id, obj) in &doc.objects {
+        if let Object::Stream(s) = obj {
+            if s.dict.get(b"Subtype").and_then(|o| o.as_name()).ok() == Some(b"Form".as_slice()) {
+                ids.insert(id);
+            }
+        }
+    }
+    ids
+}
+
+/// Como `reflate_streams`, pero a los streams de `normalize` (si no tienen
+/// `/DecodeParms`) les normaliza antes la escritura de los números
+/// (`crate::lexical`), sin pérdida. Se conserva sólo si achica.
+fn reflate_streams_normalizing(
+    doc: &mut Document,
+    max_raw_bytes: u64,
+    normalize: &HashSet<ObjectId>,
+) -> usize {
     use flate2::read::ZlibDecoder;
     use flate2::write::ZlibEncoder;
     use flate2::Compression;
     use std::io::{Read, Write};
 
     let mut skipped_by_limit = 0usize;
-    for obj in doc.objects.values_mut() {
+    for (id, obj) in doc.objects.iter_mut() {
         let Object::Stream(s) = obj else { continue };
         let dict = &s.dict;
+        let lexical = normalize.contains(id) && !dict.has(b"DecodeParms");
         let is_plain_flate =
             matches!(dict.get(b"Filter"), Ok(Object::Name(n)) if n == b"FlateDecode");
         if !is_plain_flate
@@ -385,6 +418,11 @@ pub fn reflate_streams(doc: &mut Document, max_raw_bytes: u64) -> usize {
         if raw.len() as u64 > max_raw_bytes {
             skipped_by_limit = skipped_by_limit.saturating_add(1);
             continue; // excesivo → intacto
+        }
+        if lexical {
+            if let Some(normalized) = crate::lexical::normalize_content(&raw) {
+                raw = normalized;
+            }
         }
         let mut enc = ZlibEncoder::new(Vec::new(), Compression::best());
         if enc.write_all(&raw).is_err() {
@@ -411,7 +449,8 @@ pub fn cleanup_and_compress(
     dedupe_streams(doc);
     doc.prune_objects();
     if recompress_streams {
-        let skipped_by_limit = reflate_streams(doc, max_stream_bytes);
+        let content_ids = content_stream_ids(doc);
+        let skipped_by_limit = reflate_streams_normalizing(doc, max_stream_bytes, &content_ids);
         doc.compress();
         skipped_by_limit
     } else {
