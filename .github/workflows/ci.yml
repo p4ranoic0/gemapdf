@@ -37,7 +37,7 @@ jobs:
         with:
           key: ${{ hashFiles('Cargo.toml') }}
       - run: cargo clippy -p gema-compress --all-targets --no-default-features -- -D warnings
-      - run: cargo clippy -p gema-cli -p gema-wasm --all-targets -- -D warnings
+      - run: cargo clippy -p gema-cli -p gema-wasm -p gema-jpx --all-targets -- -D warnings
       # variante con el modo perceptual (feature opcional, spec 2026-07-11)
       - run: cargo clippy -p gema-compress --all-targets --features perceptual -- -D warnings
       - run: cargo clippy -p gema-compress --all-targets --features serde -- -D warnings
@@ -64,6 +64,7 @@ jobs:
       - run: cargo test -p gema-edit --features serde
       - run: cargo test -p gema-cli
       - run: cargo test -p gema-wasm
+      - run: cargo test -p gema-jpx
   wasm:
     runs-on: ubuntu-latest
     steps:
@@ -166,7 +167,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ hashFiles('Cargo.toml') }}
-      - run: cargo package -p gema-compress
+      # gema-compress depende de gema-jpx: empaquetarlos juntos resuelve la
+      # dependencia contra el paquete local aunque aún no esté en crates.io.
+      - run: cargo package -p gema-jpx -p gema-compress
       # Los crates dependientes solo pueden verificarse por completo después de
       # publicar gema-compress; --list sí valida ahora sus manifests y contenidos.
       - run: cargo package -p gema-edit --list
