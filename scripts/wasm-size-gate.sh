@@ -64,11 +64,14 @@
 #             techo subido por decisión de HG (2026-11-28): las imágenes /JPXDecode dejan de saltarse
 #             (doc-JPX: 28 MB → 9,5 MB en ebook). La alternativa hayro costaba +245707.
 #             Medido en macOS, que es el techo; el CI (Linux) suele dar ~430 bytes menos.
+#   (Fase A)  lopdf sin features por defecto                 1676028  -23963     658117 -13582
+#             Medido en macOS (2026-11-28), Rust 1.97.1. Base local antes del cambio:
+#             1699886 crudo / 671656 gzip-9; reducción local: 23858 / 13539 bytes.
 #
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1699991}"
+CEILING="${1:-1676028}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1

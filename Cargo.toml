@@ -40,7 +40,7 @@ opt-level = 3
 gema-compress = { version = "0.12.0", path = "crates/gema-compress" }
 gema-edit = { version = "0.12.0", path = "crates/gema-edit" }
 gema-jpx = { version = "0.12.0", path = "crates/gema-jpx" }
-lopdf = "0.43"
+lopdf = { version = "0.43", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 flate2 = "1"
 thiserror = "2"

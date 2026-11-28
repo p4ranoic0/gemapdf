@@ -17,11 +17,6 @@ ignore = [
     # acá. No es una vulnerabilidad, es un aviso de abandono. Se levanta cuando
     # lopdf cambie de versión; revisar en la próxima subida de lopdf.
     "RUSTSEC-2026-0192",
-    # chrono 0.4.45 declarado sin mantenimiento (2026-11). Llega sólo a través de
-    # lopdf 0.43, que lo fija: no hay upgrade seguro desde acá. No es una
-    # vulnerabilidad, es un aviso de abandono. Se levanta cuando lopdf deje de
-    # depender de chrono o cambie de versión; revisar en la próxima subida de lopdf.
-    "RUSTSEC-2026-0543",
 ]
 
 [licenses]
