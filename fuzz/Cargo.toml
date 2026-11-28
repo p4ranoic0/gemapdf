@@ -12,6 +12,8 @@ libfuzzer-sys = "0.4"
 gema-compress = { path = "../crates/gema-compress" }
 gema-edit = { path = "../crates/gema-edit" }
 gema-jpx = { path = "../crates/gema-jpx" }
+lopdf = { version = "0.43", default-features = false }
+flate2 = "1"
 
 [[bin]]
 name = "analyze"
@@ -51,6 +53,13 @@ bench = false
 [[bin]]
 name = "jpx_decode"
 path = "fuzz_targets/jpx_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "content_normalize"
+path = "fuzz_targets/content_normalize.rs"
 test = false
 doc = false
 bench = false
