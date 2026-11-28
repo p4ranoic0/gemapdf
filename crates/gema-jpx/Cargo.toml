@@ -6,5 +6,8 @@ version.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["jpeg2000", "jpx", "decoder", "pdf", "no-std"]
+categories = ["multimedia::images", "no-std"]
 
 [dependencies]
