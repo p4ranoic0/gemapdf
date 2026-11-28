@@ -324,6 +324,9 @@ struct Decoded {
     /// JPEG, es un transcodificado de PRIMERA generación y usa sus propias
     /// perillas. Las que ya venían en DCT son de segunda generación.
     lossless_source: bool,
+    /// JPX decodificada a resolución reducida: tiene menos píxeles que el
+    /// `/Width`×`/Height` del diccionario.
+    reduced: bool,
 }
 
 enum DecodeFailure {
@@ -432,7 +435,36 @@ fn decode(
     doc: &Document,
     src: &ImageSource,
     max_image_bytes: Option<u64>,
+    jpx_discard: u8,
 ) -> Result<Decoded, DecodeFailure> {
+    // JPEG 2000: `gema-jpx`, opcionalmente a resolución reducida. Lo que no
+    // decodifica se conserva (motivo `jpx` en `unsupported_reason`).
+    if filter_contains(&src.stream_for_flate.dict, b"JPXDecode") {
+        return match crate::image_opt::jpx::decode(
+            doc,
+            &src.stream_for_flate,
+            src.width,
+            src.height,
+            jpx_discard,
+            max_image_bytes,
+        ) {
+            crate::image_opt::jpx::Jpx::Decoded { image, reduced } => Ok(Decoded {
+                image,
+                codec: Codec::Jpeg,
+                bytes_only: false,
+                lossless_source: false,
+                reduced,
+            }),
+            crate::image_opt::jpx::Jpx::Unsupported => Err(DecodeFailure::Unsupported),
+            crate::image_opt::jpx::Jpx::Memory {
+                estimated_bytes,
+                limit,
+            } => Err(DecodeFailure::Memory {
+                estimated_bytes,
+                limit,
+            }),
+        };
+    }
     // Lever A: cadena `[…, DCTDecode]` — des-encadena el prefijo (Flate/A85/
     // AHx/RL) para obtener el JPEG interno; esos bytes siguen la ruta DCT
     // normal (incluida la detección CMYK). `None` = no es ese caso.
@@ -491,6 +523,7 @@ fn decode(
         codec,
         bytes_only,
         lossless_source,
+        reduced: false,
     })
 }
 
@@ -519,7 +552,12 @@ fn transform(
     target_dpi: u32,
     effective_dpi: Option<f32>,
 ) -> Transformed {
-    let Decoded { image, codec, .. } = decoded;
+    let Decoded {
+        image,
+        codec,
+        reduced,
+        ..
+    } = decoded;
 
     let mut warnings: Vec<Warning> = Vec::new();
     // Si la imagen tiene canal alfa y vamos a JPEG, el re-encode lo descarta.
@@ -551,6 +589,12 @@ fn transform(
                 }
             }
         }
+    }
+    // Una JPX reducida que no se remuestreó: el diccionario lleva sus píxeles reales.
+    if reduced && action != ImageAction::Downsampled {
+        width = img.width();
+        height = img.height();
+        action = ImageAction::Downsampled;
     }
 
     Transformed {
@@ -653,6 +697,8 @@ fn write_image(doc: &mut Document, w: WriteReq) -> ImageOutcome {
                 Object::Name(encoded.color_space.as_bytes().to_vec()),
             );
             stream.dict.remove(b"DecodeParms");
+            // Sólo tiene sentido con `/JPXDecode`, que ya no es el filtro.
+            stream.dict.remove(b"SMaskInData");
             if gray_converted {
                 // La pre-flight sólo admite Decode identidad, pero su array
                 // conserva el número de componentes fuente (RGB/CMYK).
@@ -757,7 +803,14 @@ pub(crate) fn prepare_image(
         Load::Ready(src) => src,
     };
 
-    let mut decoded = match decode(doc, &src, p.max_image_bytes) {
+    // JPX: descartar niveles de la ondícula ahorra decodificar píxeles que el
+    // downsampling iba a tirar. Su fuente es con pérdida → `p.target_dpi`.
+    let jpx_discard = if p.downsample && !p.is_smask {
+        crate::image_opt::jpx::discard_levels(p.effective_dpi, p.target_dpi)
+    } else {
+        0
+    };
+    let mut decoded = match decode(doc, &src, p.max_image_bytes, jpx_discard) {
         Ok(d) => d,
         Err(DecodeFailure::Unsupported) => {
             let reason = unsupported_reason(doc, &src.stream_for_flate);

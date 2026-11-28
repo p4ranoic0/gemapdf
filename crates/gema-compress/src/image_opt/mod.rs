@@ -5,6 +5,7 @@ pub(crate) mod flate;
 pub(crate) mod gray_eligibility;
 pub(crate) mod inline;
 pub mod jpeg;
+pub(crate) mod jpx;
 pub(crate) mod masks;
 #[cfg(feature = "perceptual")]
 pub(crate) mod perceptual;

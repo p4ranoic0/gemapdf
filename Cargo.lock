@@ -556,6 +556,7 @@ version = "0.11.0"
 dependencies = [
  "fax",
  "flate2",
+ "gema-jpx",
  "image",
  "jpeg-decoder",
  "jpeg-encoder",
