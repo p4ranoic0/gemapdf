@@ -72,10 +72,14 @@
 #             techo subido por decisión de HG (2026-11-28): +14 B del artefacto de la 0.12.1 medido en
 #             macOS desde el checkout principal; el CI da ~480 bytes menos.
 #
+#   eafb6b8   re-Flate de todos los streams que achican        1676086  +44        657832 -353
+#             techo subido por decisión de HG (2026-11-28): −2,91 MB en 24 documentos del corpus con
+#             render idéntico. Medido en macOS desde el checkout principal.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1676042}"
+CEILING="${1:-1676086}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1
