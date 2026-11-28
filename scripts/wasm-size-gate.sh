@@ -76,10 +76,14 @@
 #             techo subido por decisión de HG (2026-11-28): −2,91 MB en 24 documentos del corpus con
 #             render idéntico. Medido en macOS desde el checkout principal.
 #
+#   0.12.2    normalización léxica de números (content streams) 1682154  +6068      659975 +2143
+#             techo subido por decisión de HG (2026-11-28): −5,2 MB (−2,2 %) en 13 documentos del
+#             corpus con render y texto idénticos. Medido en macOS desde el checkout principal.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1676086}"
+CEILING="${1:-1682154}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1
