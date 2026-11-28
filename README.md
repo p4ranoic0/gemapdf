@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/crates/l/gema-compress.svg)](https://github.com/p4ranoic0/gemapdf)
 [![MSRV](https://img.shields.io/crates/msrv/gema-compress.svg)](https://github.com/p4ranoic0/gemapdf)
 
-A pure-Rust, portable PDF compression engine. It ships as four crates:
+A pure-Rust, portable PDF compression engine. It ships as five crates:
 
 - **`gema-compress`** — the compression engine itself. Pure Rust, no C bindings,
   no system dependencies. Compiles to both WebAssembly and native code from
@@ -15,6 +15,9 @@ A pure-Rust, portable PDF compression engine. It ships as four crates:
   replaces text inside content streams, and reports what may survive; it is not a
   redaction primitive. It also selects, orders and rotates pages in place
   (`arrange_pages`), keeping the document catalog.
+- **`gema-jpx`** — a dependency-free JPEG 2000 decoder scoped to the profile
+  scanners write into PDFs, so `/JPXDecode` scans are recompressed like any
+  other scan instead of being kept as they are.
 - **`gema-cli`** — a command-line tool (`gema`) built on `gema-compress` and
   `gema-edit`.
 - **`gema-wasm`** — WebAssembly bindings (via `wasm-bindgen`) so the same
@@ -42,11 +45,11 @@ GemaPDF takes a different approach: implement the actual PDF image-compression
 pipeline (parse, decode, downsample, re-encode, rewrite) in pure Rust, with no
 GPL/AGPL code anywhere in the tree. The payoff:
 
-- **WASM bundle size:** 1.59 MB pre-gzip (1,664,440 bytes), 0.63 MB with
-  `gzip -9` (655,915 bytes), versus ~14 MB for
+- **WASM bundle size:** 1.62 MB pre-gzip (1,699,991 bytes), 0.64 MB with
+  `gzip -9` (671,700 bytes), versus ~14 MB for
   `ghostscript-wasm` (measured on the `wasm-pack build --target web` output of
-  `crates/gema-wasm` at 0.11.0 — `pkg/gema_wasm_bg.wasm`, the artifact published
-  as `wasm-v0.11.0`; MB here
+  `crates/gema-wasm` at 0.12.0 — `pkg/gema_wasm_bg.wasm`, the artifact published
+  as `wasm-v0.12.0`; MB here
   means MiB; there is no Ghostscript in the dependency graph to
   compare against, so the 14 MB figure is the published size of AGPL
   ghostscript-wasm builds).
@@ -98,7 +101,8 @@ these numbers):
   recompressing the color data without also handling the mask would either
   discard the alpha channel or orphan the mask XObject.
 
-What it doesn't do yet — CCITT/JBIG2/JPX decoding, a document-level JBIG2
+What it doesn't do yet — CCITT/JBIG2 decoding, JPEG 2000 outside the scanner
+profile that `gema-jpx` covers, a document-level JBIG2
 symbol dictionary for repeated letterheads/stamps, Form XObject DPI recursion —
 is tracked honestly in
 [`TODO-v2.md`](TODO-v2.md). Perceptual (JND) quality selection is available as
@@ -114,6 +118,7 @@ design rationale
 |---|---|---|
 | [`gema-compress`](crates/gema-compress) | The compression engine: PDF parsing (via `lopdf`), image decode/downsample/recompress pipeline, progress reporting. | `wasm32-unknown-unknown` + native |
 | [`gema-edit`](crates/gema-edit) | Removes glyphs, replaces text inside content streams, and reports residual risks and inspection gaps; it is not a redaction primitive. Selects, orders and rotates pages in place. | native + `wasm32-unknown-unknown` |
+| [`gema-jpx`](crates/gema-jpx) | JPEG 2000 decoder for the scanner profile (one tile, one layer, LRCP, 9/7, 8-bit gray or RGB), with reduced-resolution decoding. No dependencies, `no_std`. | `wasm32-unknown-unknown` + native |
 | [`gema-cli`](crates/gema-cli) | `gema` binary: compress/analyze a PDF and run `remove-text` from the command line. | native |
 | [`gema-wasm`](crates/gema-wasm) | `wasm-bindgen` bindings exposing `compress`, `analyze`, `compress_with_report`, `replace_text_glyphs`, and `arrange_pages` to JS. | `wasm32-unknown-unknown` |
 
@@ -378,6 +383,10 @@ private.
   report fixtures with struct literals. `#[non_exhaustive]` on a struct forbids
   the literal from another crate *even with* `..Default::default()`, so it is not
   used. Adding a field is a breaking change.
+
+Version 0.12.0 changes no types in the existing crates. `/JPXDecode` images in
+the `gema-jpx` profile are now recompressed instead of skipped with
+`ImageSkipReason::Jpx`, which remains for the rest. `gema-jpx` is a new crate.
 
 Version 0.11.0 changes no types. `remove_text_glyphs` now also erases on pages
 whose `/Rotate` is 90, 180 or 270 (regions are in user space, without applying
