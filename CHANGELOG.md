@@ -3,6 +3,29 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.12.2 — 2026-11-28
+
+### Changed
+
+- Every non-image `FlateDecode` stream is re-deflated at the maximum level when
+  that makes it smaller, not only streams over 50 KiB; streams with
+  `/DecodeParms` are included, since only the Flate layer changes.
+- Content streams of pages and form XObjects are rewritten with each number in
+  its shortest form (`-68.000000` → `-68`, `0.5` → `.5`) without changing any
+  value. Strings, hex strings, dictionaries, names, comments and inline image
+  data pass through byte for byte, and any stream that cannot be tokenized
+  unambiguously is left as it was.
+- No API changes.
+
+### Validation
+
+- On a private corpus, output shrinks by 2.9 MB (24 documents) from the
+  re-deflating and by a further 5.2 MB (13 documents, −2.2 %) from the number
+  normalization. Rendered pages are identical (1,043 pages at 100 dpi in
+  grayscale, plus 270 pages at 72 dpi) and extracted text is identical.
+- A new fuzz target, `content_normalize`, runs in the daily CI job.
+- The WASM artifact grows 6,112 bytes (1,794 with `gzip -9`).
+
 ## 0.12.1 — 2026-11-28
 
 ### Changed

@@ -11,7 +11,7 @@ exclude = ["fuzz"]
 
 [workspace.package]
 edition = "2021"
-version = "0.12.1"
+version = "0.12.2"
 rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/p4ranoic0/gemapdf"
@@ -37,9 +37,9 @@ codegen-units = 1
 opt-level = 3
 
 [workspace.dependencies]
-gema-compress = { version = "0.12.1", path = "crates/gema-compress" }
-gema-edit = { version = "0.12.1", path = "crates/gema-edit" }
-gema-jpx = { version = "0.12.1", path = "crates/gema-jpx" }
+gema-compress = { version = "0.12.2", path = "crates/gema-compress" }
+gema-edit = { version = "0.12.2", path = "crates/gema-edit" }
+gema-jpx = { version = "0.12.2", path = "crates/gema-jpx" }
 lopdf = { version = "0.43", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 flate2 = "1"

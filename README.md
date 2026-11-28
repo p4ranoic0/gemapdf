@@ -45,11 +45,11 @@ GemaPDF takes a different approach: implement the actual PDF image-compression
 pipeline (parse, decode, downsample, re-encode, rewrite) in pure Rust, with no
 GPL/AGPL code anywhere in the tree. The payoff:
 
-- **WASM bundle size:** 1.60 MB pre-gzip (1,676,042 bytes), 0.63 MB with
-  `gzip -9` (658,185 bytes), versus ~14 MB for
+- **WASM bundle size:** 1.60 MB pre-gzip (1,682,154 bytes), 0.63 MB with
+  `gzip -9` (659,975 bytes), versus ~14 MB for
   `ghostscript-wasm` (measured on the `wasm-pack build --target web` output of
-  `crates/gema-wasm` at 0.12.1 — `pkg/gema_wasm_bg.wasm`, the artifact published
-  as `wasm-v0.12.1`; MB here
+  `crates/gema-wasm` at 0.12.2 — `pkg/gema_wasm_bg.wasm`, the artifact published
+  as `wasm-v0.12.2`; MB here
   means MiB; there is no Ghostscript in the dependency graph to
   compare against, so the 14 MB figure is the published size of AGPL
   ghostscript-wasm builds).
@@ -438,6 +438,10 @@ private.
   report fixtures with struct literals. `#[non_exhaustive]` on a struct forbids
   the literal from another crate *even with* `..Default::default()`, so it is not
   used. Adding a field is a breaking change.
+
+Version 0.12.2 changes no types either. Compression output gets smaller: content
+streams are re-deflated whenever that helps, and the numbers inside them are
+written in their shortest form without changing their value.
 
 Version 0.12.1 changes no types and no behavior: only dependencies and
 tooling.
