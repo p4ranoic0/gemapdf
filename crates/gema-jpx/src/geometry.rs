@@ -11,7 +11,6 @@ pub(crate) enum BandKind {
     Hh,
 }
 #[derive(Debug)]
-#[allow(dead_code)] // Coordinates are consumed by tier-1 and IDWT (Tasks 3–4).
 pub(crate) struct CodeBlock {
     pub x0: u32,
     pub y0: u32,
@@ -21,8 +20,9 @@ pub(crate) struct CodeBlock {
     pub passes: u8,
     pub data: Vec<u8>,
 }
+// Band bounds are read only by the geometry tests; blocks carry their own.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug)]
-#[allow(dead_code)] // Band kind and bounds are consumed by Tasks 3–4.
 pub(crate) struct Band {
     pub component: u8,
     pub resolution: u8,

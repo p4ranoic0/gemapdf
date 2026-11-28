@@ -1,4 +1,6 @@
+#![doc = include_str!("../README.md")]
 #![no_std]
+#![warn(missing_docs)]
 #![forbid(unsafe_code)]
 extern crate alloc;
 use alloc::vec::Vec;
@@ -12,9 +14,12 @@ mod tagtree;
 mod tier1;
 mod tier2;
 pub use error::{Feature, JpxError};
+/// Bounds checked before large allocations.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
+    /// Maximum output pixels (width × height after discarding levels). Default 100 000 000.
     pub max_pixels: u64,
+    /// Maximum number of components. Default 4.
     pub max_components: u8,
 }
 impl Default for Limits {
@@ -25,18 +30,28 @@ impl Default for Limits {
         }
     }
 }
+/// How to decode.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DecodeOptions {
+    /// Finest wavelet levels to skip: the output is `ceil(w / 2^n)` × `ceil(h / 2^n)`.
+    /// More levels than the codestream has is [`Feature::DiscardLevels`].
     pub discard_levels: u8,
+    /// Bounds on the output and the header.
     pub limits: Limits,
 }
+/// A decoded image.
 #[derive(Debug)]
 pub struct Image {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
+    /// 1 (gray) or 3 (RGB).
     pub components: u8,
+    /// `width × height × components` samples, row-major and interleaved.
     pub samples: Vec<u8>,
 }
+/// Decodes a JP2 file or a raw codestream (starting with `FF4F`) to 8-bit samples.
 pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Image, JpxError> {
     let raw = boxes::codestream(bytes)?;
     let header = markers::parse_main_header(raw, &opts.limits)?;

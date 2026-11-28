@@ -38,14 +38,14 @@ impl<'a> Reader<'a> {
     }
 }
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // Dimensions are consumed by Task 2.
 pub(crate) struct Siz {
     pub width: u32,
     pub height: u32,
     pub components: u8,
 }
+// Read only by the tests that check the parsed header.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // Block geometry and wavelet are consumed by Tasks 2–4.
 pub(crate) struct Cod {
     pub levels: u8,
     pub block_width: u32,
@@ -54,18 +54,17 @@ pub(crate) struct Cod {
     pub mct: u8,
 }
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // Quantization coefficients are consumed by Task 4.
 pub(crate) struct Quantization {
     pub guard_bits: u8,
     pub steps: Vec<u16>,
 }
+// Read only by the tests that check the parsed header.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug)]
-#[allow(dead_code)] // Component overrides and tile range are consumed by Tasks 2–4.
 pub(crate) struct Header {
     pub siz: Siz,
     pub cod: Cod,
     pub qcd: u8,
-    pub quantization: Quantization,
     pub component_cod: Vec<Cod>,
     pub component_qcd: Vec<Quantization>,
     pub tile_body: Range<usize>,
@@ -339,7 +338,6 @@ pub(crate) fn parse_main_header(bytes: &[u8], limits: &Limits) -> Result<Header>
         siz,
         cod,
         qcd: 2,
-        quantization,
         component_cod,
         component_qcd,
         tile_body: start..tile_end,

@@ -8,8 +8,11 @@ a guess, so a caller can keep the original image untouched.
 `gema-compress` uses it to recompress `/JPXDecode` images like any other scan.
 
 ```rust
-let image = gema_jpx::decode(&jp2_bytes, &gema_jpx::DecodeOptions::default())?;
-// image.width, image.height, image.components (1 or 3), image.samples (interleaved u8)
+fn decode_samples(jp2: &[u8]) -> Result<Vec<u8>, gema_jpx::JpxError> {
+    let image = gema_jpx::decode(jp2, &gema_jpx::DecodeOptions::default())?;
+    // image.width, image.height, image.components (1 or 3)
+    Ok(image.samples) // interleaved u8
+}
 ```
 
 `DecodeOptions::discard_levels` decodes at a reduced resolution
