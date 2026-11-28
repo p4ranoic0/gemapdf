@@ -3,6 +3,25 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.12.1 — 2026-11-28
+
+### Changed
+
+- Dependencies: `lopdf` is now used without its default features, so `chrono`,
+  `jiff` and `time` leave the dependency tree (`Cargo.lock` goes from 186 to
+  158 packages) and `rayon` is only pulled in on native targets. The
+  RUSTSEC-2026-0543 exception in `cargo-deny` is removed because it no longer
+  applies.
+- The WASM artifact is smaller: 1,676,042 bytes raw (658,185 with `gzip -9`),
+  23,844 bytes less than 0.12.0.
+- No API changes. Compression output is byte-identical to 0.12.0 on the private
+  corpus (25 documents).
+
+### Validation
+
+- CI now builds the documentation, checks semver compatibility and compares
+  `gema-jpx` against the OpenJPEG oracle.
+
 ## 0.12.0 — 2026-11-28
 
 ### Added
