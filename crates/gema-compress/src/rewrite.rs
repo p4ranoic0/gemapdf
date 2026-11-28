@@ -335,9 +335,6 @@ pub fn dedupe_images(
     stats
 }
 
-/// Piso de tamaño (bytes comprimidos) para re-Flatear: por debajo el ahorro no
-/// paga el CPU (el peso real vive en streams de cientos de KB).
-const REFLATE_MIN_BYTES: usize = 50 * 1024;
 /// Techo histórico de bytes inflados (anti zip-bomb) al re-comprimir un stream.
 pub(crate) const REFLATE_MAX_RAW: u64 = 256 * 1024 * 1024; // 256 MiB
 
@@ -350,11 +347,18 @@ pub(crate) const REFLATE_MAX_RAW: u64 = 256 * 1024 * 1024; // 256 MiB
 /// los bytes decodificados y sigue válido). `lopdf::Stream::compress` no cubre
 /// este caso: sólo comprime streams SIN `/Filter`.
 ///
-/// Alcance acotado (corrección antes que cobertura): sólo `/Filter FlateDecode`
-/// único, sin `/DecodeParms` (no reinterpretamos predictores), no-imagen (las
-/// imágenes son del pipeline por-imagen y las preservadas deben salir
-/// byte-idénticas), > [`REFLATE_MIN_BYTES`]. Conserva el resultado sólo si
-/// achica (piso por-stream); zlib corrupto o salida desmedida → intacto.
+/// Alcance: sólo `/Filter FlateDecode` único, no-imagen (las imágenes son del
+/// pipeline por-imagen y las preservadas deben salir byte-idénticas), de
+/// cualquier tamaño: el ahorro agregado vive también en los streams chicos
+/// (medido con qpdf nivel 9: −1,5 % del corpus). Conserva el resultado sólo si
+/// achica (piso por-stream, nunca crece); zlib corrupto o salida desmedida →
+/// intacto.
+///
+/// `/DecodeParms` (predictores PNG/TIFF) SÍ se admite sin reinterpretarlo: el
+/// predictor se aplica sobre los bytes que salen de Flate, y esta función sólo
+/// sustituye la capa Flate por otra que inflada produce exactamente los mismos
+/// bytes. El dict (incluido `/DecodeParms`) no se toca, así que el predictor
+/// sigue operando sobre la misma entrada.
 pub fn reflate_streams(doc: &mut Document, max_raw_bytes: u64) -> usize {
     use flate2::read::ZlibDecoder;
     use flate2::write::ZlibEncoder;
@@ -364,15 +368,10 @@ pub fn reflate_streams(doc: &mut Document, max_raw_bytes: u64) -> usize {
     let mut skipped_by_limit = 0usize;
     for obj in doc.objects.values_mut() {
         let Object::Stream(s) = obj else { continue };
-        if s.content.len() < REFLATE_MIN_BYTES {
-            continue;
-        }
         let dict = &s.dict;
         let is_plain_flate =
             matches!(dict.get(b"Filter"), Ok(Object::Name(n)) if n == b"FlateDecode");
         if !is_plain_flate
-            || dict.get(b"DecodeParms").is_ok()
-            || dict.get(b"DP").is_ok()
             || dict.get(b"Subtype").and_then(|o| o.as_name()).ok() == Some(b"Image".as_slice())
         {
             continue;
@@ -784,7 +783,7 @@ mod tests {
         let lvl1 = zlib_level(&raw, 1);
         assert!(
             lvl1.len() > 50 * 1024,
-            "fixture: nivel-1 debe superar el umbral ({} bytes)",
+            "fixture: nivel-1 grande ({} bytes)",
             lvl1.len()
         );
 
@@ -834,26 +833,13 @@ mod tests {
             },
             lvl1.clone(),
         ));
-        // (b) con DecodeParms: no reinterpretamos predictores
-        let parms_id = doc.add_object(Stream::new(
-            dictionary! {
-                "Filter" => "FlateDecode",
-                "DecodeParms" => dictionary! { "Predictor" => 12, "Columns" => 4 },
-            },
-            lvl1.clone(),
-        ));
-        // (c) chico: por debajo del umbral no paga el CPU
-        let small_id = doc.add_object(Stream::new(
-            dictionary! { "Filter" => "FlateDecode" },
-            zlib_level(&raw[..2_000], 1),
-        ));
-        // (d) ya óptimo: re-comprimir no achica → intacto (piso por-stream)
+        // (b) ya óptimo: re-comprimir no achica → intacto (piso por-stream)
         let best_id = doc.add_object(Stream::new(
             dictionary! { "Filter" => "FlateDecode" },
             best.clone(),
         ));
 
-        let before: Vec<Vec<u8>> = [img_id, parms_id, small_id, best_id]
+        let before: Vec<Vec<u8>> = [img_id, best_id]
             .iter()
             .map(|id| {
                 doc.get_object(*id)
@@ -867,7 +853,7 @@ mod tests {
 
         reflate_streams(&mut doc, REFLATE_MAX_RAW);
 
-        for (i, id) in [img_id, parms_id, small_id, best_id].iter().enumerate() {
+        for (i, id) in [img_id, best_id].iter().enumerate() {
             let s = doc.get_object(*id).unwrap().as_stream().unwrap();
             assert_eq!(
                 s.content, before[i],
@@ -877,9 +863,78 @@ mod tests {
     }
 
     #[test]
+    fn reflate_shrinks_small_stream() {
+        let raw = big_vector_content()[..4_000].to_vec();
+        let lvl1 = zlib_level(&raw, 1);
+        assert!(lvl1.len() < 10 * 1024, "fixture: stream chico");
+        let mut doc = Document::with_version("1.5");
+        let id = doc.add_object(Stream::new(
+            dictionary! { "Filter" => "FlateDecode" },
+            lvl1.clone(),
+        ));
+        reflate_streams(&mut doc, REFLATE_MAX_RAW);
+        let s = doc.get_object(id).unwrap().as_stream().unwrap();
+        assert!(s.content.len() < lvl1.len(), "el chico también achica");
+        assert_eq!(s.decompressed_content().unwrap(), raw);
+    }
+
+    #[test]
+    fn reflate_keeps_decode_parms_and_inflated_bytes() {
+        let raw = big_vector_content();
+        let lvl1 = zlib_level(&raw, 1);
+        let parms = dictionary! { "Predictor" => 12, "Columns" => 4 };
+        let mut doc = Document::with_version("1.5");
+        let id = doc.add_object(Stream::new(
+            dictionary! { "Filter" => "FlateDecode", "DecodeParms" => parms.clone() },
+            lvl1.clone(),
+        ));
+        reflate_streams(&mut doc, REFLATE_MAX_RAW);
+        let s = doc.get_object(id).unwrap().as_stream().unwrap();
+        assert!(s.content.len() < lvl1.len(), "debe achicar");
+        assert_eq!(
+            s.dict.get(b"DecodeParms").unwrap().as_dict().unwrap(),
+            &parms,
+            "DecodeParms intacto"
+        );
+        // capa Flate (antes del predictor): mismos bytes
+        use flate2::read::ZlibDecoder;
+        use std::io::Read;
+        let mut out = Vec::new();
+        ZlibDecoder::new(s.content.as_slice())
+            .read_to_end(&mut out)
+            .unwrap();
+        assert_eq!(out, raw);
+    }
+
+    #[test]
+    fn reflate_never_grows_any_stream() {
+        let raw = big_vector_content();
+        let mut doc = Document::with_version("1.5");
+        let mut ids = Vec::new();
+        for (i, lvl) in [1u32, 6, 9].into_iter().enumerate() {
+            for n in [50usize, 500, 5_000] {
+                let c = zlib_level(&raw[..n.min(raw.len())], lvl);
+                ids.push((
+                    doc.add_object(Stream::new(
+                        dictionary! { "Filter" => "FlateDecode" },
+                        c.clone(),
+                    )),
+                    c.len(),
+                    i,
+                ));
+            }
+        }
+        reflate_streams(&mut doc, REFLATE_MAX_RAW);
+        for (id, before, _) in ids {
+            let s = doc.get_object(id).unwrap().as_stream().unwrap();
+            assert!(s.content.len() <= before, "nunca crece");
+        }
+    }
+
+    #[test]
     fn reflate_ignores_garbage_zlib_without_panicking() {
         let mut doc = Document::with_version("1.5");
-        let junk = vec![0xFFu8; 60 * 1024]; // no es zlib válido, >umbral
+        let junk = vec![0xFFu8; 60 * 1024]; // no es zlib válido
         let id = doc.add_object(Stream::new(
             dictionary! { "Filter" => "FlateDecode" },
             junk.clone(),
@@ -896,7 +951,7 @@ mod tests {
         for raw in raw_contents {
             let compressed = zlib_level(raw, 1);
             assert!(
-                compressed.len() > REFLATE_MIN_BYTES,
+                compressed.len() > 50 * 1024,
                 "fixture: el stream debe entrar al path de re-Flate"
             );
             let content_id = doc.add_object(Stream::new(
