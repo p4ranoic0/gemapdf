@@ -81,6 +81,7 @@ pub(crate) mod signatures;
 
 mod lexical;
 
+mod raster_rebuild;
 mod rewrite;
 
 mod progress;

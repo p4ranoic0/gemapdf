@@ -116,9 +116,25 @@ pub fn compress_with_control(
     if cancel.is_cancelled() {
         return Err(GemaError::Cancelled);
     }
+    let rebuilt = if opts.max_image_bytes.is_none() && opts.max_stream_bytes.is_none() {
+        crate::raster_rebuild::rebuild_banded_rasters(&mut doc)
+    } else {
+        crate::raster_rebuild::rebuild_with_limits(
+            &mut doc,
+            opts.max_image_bytes,
+            opts.max_stream_bytes,
+        )
+    };
     // DPI y evidencia de escaneo comparten el mismo recorrido de content
     // streams, evitando duplicar el costo durante la compresión.
-    let (dpi_map, has_scanned_pages) = crate::geometry::document_geometry(&doc);
+    let (mut dpi_map, has_scanned_pages) = crate::geometry::document_geometry(&doc);
+    for (id, dpi) in rebuilt.dpi {
+        dpi_map
+            .entry(id)
+            .and_modify(|d| *d = d.max(dpi))
+            .or_insert(dpi);
+    }
+    let has_scanned_pages = has_scanned_pages || rebuilt.images > 0;
     let report0 =
         crate::analyze::report_from_doc_with_scan(&doc, input.len() as u64, has_scanned_pages);
 

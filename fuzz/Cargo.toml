@@ -63,3 +63,10 @@ path = "fuzz_targets/content_normalize.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "raster_rebuild"
+path = "fuzz_targets/raster_rebuild.rs"
+test = false
+doc = false
+bench = false

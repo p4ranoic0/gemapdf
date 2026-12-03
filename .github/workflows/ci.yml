@@ -166,7 +166,9 @@ jobs:
           printf 'q 1 0 0 1 0 0 cm 0.500000 -68.000000 m 10.0 20.50 l S [(a\\)b) -120.000 <0aff>] TJ /P <</MCID 0.0>> BDC EMC BI /W 1 /H 1 /BPC 8 /CS /G ID 5 EI Q' > fuzz/corpus/content_normalize/seed
           mkdir -p fuzz/corpus/jpx_decode
           cp crates/gema-jpx/tests/fixtures/*.jp2 fuzz/corpus/jpx_decode/
-      - name: los siete targets compilan
+          mkdir -p fuzz/corpus/raster_rebuild
+          printf 'q 2 0 0 -1 0 1 cm BI /W 2 /H 1 /BPC 8 /CS /G ID ab EI Q' > fuzz/corpus/raster_rebuild/seed
+      - name: los ocho targets compilan
         run: cargo +nightly fuzz build
       # 120 s por target: suficiente para que un crash reproducible aparezca en
       # la corrida diaria sin convertir el job en una maratón.
@@ -184,6 +186,8 @@ jobs:
         run: cargo +nightly fuzz run jpx_decode -- -max_total_time=120
       - name: content_normalize
         run: cargo +nightly fuzz run content_normalize -- -max_total_time=120
+      - name: raster_rebuild
+        run: cargo +nightly fuzz run raster_rebuild -- -max_total_time=120 -max_len=1048576
       # Sin esto un crash queda sólo en el log y hay que adivinar la entrada.
       - name: guardar el caso que rompió
         if: failure()
