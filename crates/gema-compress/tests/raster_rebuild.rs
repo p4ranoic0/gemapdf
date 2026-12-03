@@ -534,6 +534,14 @@ fn assert_unchanged(f: &mut Fixture, label: &str) {
         "byte a byte, también recursos: {label}"
     );
 }
+/// Agrega dentro de la racha un rect que pisa píxeles ya pintados.
+fn overlap(f: &mut Fixture) {
+    let bytes =
+        String::from_utf8(raw(f))
+            .unwrap()
+            .replacen("EMC\n", "0.5 g 0 0 1 4 re f\nEMC\n", 1);
+    replace_raw(f, bytes.as_bytes());
+}
 fn replace_raw(f: &mut Fixture, bytes: &[u8]) {
     f.doc
         .get_object_mut(f.form)
@@ -546,20 +554,15 @@ fn replace_raw(f: &mut Fixture, bytes: &[u8]) {
 fn ambiguous_or_unsupported_streams_are_untouched() {
     let f = gradient();
     let original = raw(&f);
-    for (from, to, label) in [
-        ("0 0 1 1 re", "0.25 0 1 1 re", "fraccionario"),
-        ("rg ", "k ", "CMYK"),
-        ("rg ", "rg BT /F 12 Tf (texto) Tj ET ", "texto en medio"),
-        ("rg ", "rg /Missing gs ", "gs sin resolver"),
-    ] {
-        let changed = String::from_utf8(original.clone())
+    // Un `gs` que no resuelve deja el estado gráfico desconocido.
+    let changed =
+        String::from_utf8(original.clone())
             .unwrap()
-            .replacen(from, to, 1);
-        assert_ne!(changed.as_bytes(), original, "fixture {label}");
-        let mut f = gradient();
-        replace_raw(&mut f, changed.as_bytes());
-        assert_unchanged(&mut f, label);
-    }
+            .replacen("rg ", "rg /Missing gs ", 1);
+    assert_ne!(changed.as_bytes(), original, "fixture gs sin resolver");
+    let mut f = gradient();
+    replace_raw(&mut f, changed.as_bytes());
+    assert_unchanged(&mut f, "gs sin resolver");
     let mut short = b"0 g\n".to_vec();
     for x in 0..255 {
         short.extend_from_slice(format!("{x} 0 1 1 re f\n").as_bytes());
@@ -586,7 +589,10 @@ fn ambiguous_or_unsupported_streams_are_untouched() {
         .as_stream_mut()
         .unwrap()
         .set_plain_content(b"/Transparent gs /Scan Do".to_vec());
-    assert_unchanged(&mut f, "alpha heredado de página");
+    // Con alfa heredado, una superposición dentro de la racha compondría dos
+    // veces el mismo píxel: la imagen única no es equivalente.
+    overlap(&mut f);
+    assert_unchanged(&mut f, "alpha heredado de página con superposición");
     // Un form compartido con una página opaca sigue bloqueado si otro
     // usuario hereda transparencia: el orden de las páginas no importa.
     let safe_page = f.doc.add_object(dictionary! {
@@ -714,4 +720,227 @@ fn ebook_pipeline_produces_smaller_jpeg() {
         images[0].dict.get(b"Height").unwrap().as_i64().unwrap() < f.height as i64,
         "DPI del form llega al pipeline"
     );
+}
+
+/// Píxeles de la imagen reconstruida iguales al patrón donde la máscara pinta,
+/// y huecos exactamente en `holes` (x, y en coordenadas del form).
+fn assert_pixels_except(f: &Fixture, holes: &[(usize, usize)]) {
+    let (_, image) = raster(f);
+    let bitmap = image.decompressed_content().unwrap();
+    let mut mask = vec![255u8; f.width * f.height];
+    for &(x, y) in holes {
+        mask[(f.height - 1 - y) * f.width + x] = 0;
+    }
+    match image.dict.get(b"SMask") {
+        Ok(m) => {
+            let id = m.as_reference().unwrap();
+            assert_eq!(stream(&f.doc, id).decompressed_content().unwrap(), mask);
+        }
+        Err(_) => assert!(holes.is_empty(), "faltan huecos en la máscara"),
+    }
+    for (i, &m) in mask.iter().enumerate() {
+        if m == 255 {
+            assert_eq!(
+                bitmap[i * 3..i * 3 + 3],
+                f.expected[i * 3..i * 3 + 3],
+                "píxel {i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn foreign_operators_split_the_run_and_keep_their_place() {
+    // Lo que no es pintura de grilla corta la racha y queda en su lugar; el
+    // resto se reconstruye igual. El primer rect del degradado es (0,0) 1×1.
+    for (from, to, foreign, holes) in [
+        ("0 0 1 1 re", "0.25 0 1 1 re", "0.25 0 1 1 re", vec![(0, 0)]),
+        ("rg ", "k ", " k ", vec![(0, 0)]),
+        (
+            "rg ",
+            "rg BT /F 12 Tf (texto) Tj ET ",
+            "BT /F 12 Tf (texto) Tj ET",
+            vec![],
+        ),
+        ("rg ", "rg q 0 0 m 5 0 l 5 5 l h W* n Q ", "", vec![]),
+        (
+            "rg ",
+            "rg q 0 0 5 5 re W* n 0 0 1 rg Q ",
+            "0 0 5 5 re W* n",
+            vec![],
+        ),
+    ] {
+        let mut f = gradient();
+        let changed = String::from_utf8(raw(&f)).unwrap().replacen(from, to, 1);
+        replace_raw(&mut f, changed.as_bytes());
+        assert_eq!(
+            raster_rebuild::rebuild_banded_rasters(&mut f.doc).images,
+            1,
+            "{to}"
+        );
+        let after = String::from_utf8_lossy(&raw(&f)).into_owned();
+        let at = after.find("Do").unwrap();
+        if !foreign.is_empty() {
+            let pos = after
+                .find(foreign)
+                .unwrap_or_else(|| panic!("{foreign} se perdió"));
+            assert!(pos < at, "{foreign} debe quedar antes de la imagen");
+        }
+        assert_pixels_except(&f, &holes);
+    }
+}
+
+#[test]
+fn transparency_group_and_inherited_alpha_without_overlap_rebuild() {
+    // PDF24/Ghostscript marca cada form con /Group de transparencia; con
+    // pintura opaca no cambia el render.
+    let mut f = gradient();
+    let group = f
+        .doc
+        .add_object(dictionary! { "Type" => "Group", "S" => "Transparency", "I" => true });
+    f.doc
+        .get_object_mut(f.form)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap()
+        .dict
+        .set("Group", group);
+    assert_eq!(raster_rebuild::rebuild_banded_rasters(&mut f.doc).images, 1);
+    assert_pixels(&f);
+
+    // Alfa heredado sin superposición: cada píxel se compone una sola vez con
+    // el mismo estado, igual que la imagen que lo reemplaza.
+    let mut f = gradient();
+    f.doc
+        .get_object_mut(f.page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set(
+            "Resources",
+            dictionary! {
+                "ExtGState" => dictionary! { "Transparent" => dictionary! { "ca" => 0.5 } },
+                "XObject" => dictionary! { "Scan" => f.form },
+            },
+        );
+    f.doc
+        .get_object_mut(f.content)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap()
+        .set_plain_content(b"/Transparent gs /Scan Do".to_vec());
+    assert_eq!(raster_rebuild::rebuild_banded_rasters(&mut f.doc).images, 1);
+    assert_pixels(&f);
+}
+
+#[test]
+fn strips_listed_also_in_page_resources_are_removed_from_both() {
+    // doc-RASTER: Ghostscript lista las tiras en el form (que las usa) y otra
+    // vez en la página (que sólo pinta el form). Tras reconstruir, ninguno
+    // de los dos diccionarios debe seguir apuntándolas.
+    let (w, h) = (8usize, 300usize);
+    let mut bytes = Vec::new();
+    let mut names = Dictionary::new();
+    let mut doc_images = Vec::new();
+    let mut f = fixture(Vec::new(), Dictionary::new(), w, h, Vec::new());
+    for y in 0..h {
+        let row: Vec<u8> = (0..w).map(|x| ((x * 31 + y * 7) % 256) as u8).collect();
+        let id = f.doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => w as i64, "Height" => 1,
+                "BitsPerComponent" => 8, "ColorSpace" => "DeviceGray",
+            },
+            row,
+        ));
+        let name = format!("S{y}");
+        names.set(name.clone(), id);
+        doc_images.push(id);
+        bytes.extend_from_slice(format!("q {w} 0 0 -1 0 {} cm /{name} Do Q\n", y + 1).as_bytes());
+    }
+    pad(&mut bytes);
+    replace_raw(&mut f, &bytes);
+    f.doc
+        .get_object_mut(f.form)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap()
+        .dict
+        .set("Resources", dictionary! { "XObject" => names.clone() });
+    let mut page_x = names;
+    page_x.set("Scan", f.form);
+    f.doc
+        .get_object_mut(f.page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("Resources", dictionary! { "XObject" => page_x });
+    assert_eq!(raster_rebuild::rebuild_banded_rasters(&mut f.doc).images, 1);
+    let form_x = stream(&f.doc, f.form)
+        .dict
+        .get(b"Resources")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"XObject")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .clone();
+    let page = f.doc.get_dictionary(f.page).unwrap();
+    let page_x = page
+        .get(b"Resources")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"XObject")
+        .unwrap()
+        .as_dict()
+        .unwrap();
+    for id in doc_images {
+        let r = Object::Reference(id);
+        assert!(form_x.iter().all(|(_, v)| *v != r), "tira en el form");
+        assert!(page_x.iter().all(|(_, v)| *v != r), "tira en la página");
+    }
+    assert!(page_x.has(b"Scan"), "el form sigue en la página");
+}
+
+#[test]
+fn rebuilt_scan_with_few_colors_still_goes_to_jpeg() {
+    // Los rects-píxel cuantizan el grano del escaneo: el clasificador lo ve
+    // como línea (pocos colores). Por procedencia es un escaneo → JPEG.
+    let (w, h) = (300usize, 400usize);
+    let mut bytes = Vec::new();
+    let mut seed = 7u32;
+    for x in 0..w {
+        let mut y = 0;
+        while y < h {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let rh = 1 + (seed >> 16) as usize % 3;
+            let rh = rh.min(h - y);
+            let v = [0.8, 0.82, 0.84, 0.2][(seed >> 8) as usize % 4];
+            bytes.extend_from_slice(format!("{v} g {x} {y} 1 {rh} re f\n").as_bytes());
+            y += rh;
+        }
+    }
+    pad(&mut bytes);
+    let mut f = fixture(bytes, Dictionary::new(), w, h, Vec::new());
+    let mut input = Vec::new();
+    f.doc.save_to(&mut input).unwrap();
+    let result = compress(
+        &input,
+        &CompressOptions {
+            profile: Profile::Ebook,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let doc = Document::load_mem(&result.output).unwrap();
+    let filters: Vec<_> = doc
+        .objects
+        .values()
+        .filter_map(|o| o.as_stream().ok())
+        .filter(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image"))
+        .map(|s| s.dict.get(b"Filter").unwrap().as_name().unwrap().to_vec())
+        .collect();
+    assert_eq!(filters, vec![b"DCTDecode".to_vec()]);
 }

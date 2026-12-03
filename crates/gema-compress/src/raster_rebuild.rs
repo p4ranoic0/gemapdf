@@ -21,6 +21,8 @@ pub(crate) struct RebuildStats {
     pub(crate) images: usize,
     pub(crate) paints: usize,
     pub(crate) dpi: HashMap<ObjectId, f32>,
+    /// Imágenes nuevas (sin sus SMask): escaneos por procedencia.
+    pub(crate) ids: HashSet<ObjectId>,
 }
 
 #[derive(Clone, Copy)]
@@ -50,9 +52,17 @@ pub(crate) fn rebuild_with_limits(
         // Primero recorrer TODOS los recursos: un form compartido por una
         // página transparente tampoco puede reconstruirse desde otra página.
         let mut reachable = HashSet::new();
+        let mut opaque = true;
         let context = page_resources(doc, page).and_then(|resources| {
             collect_forms(doc, &resources, &mut reachable);
-            check_resources(doc, &resources, &mut HashSet::new(), &mut HashSet::new(), 0)?;
+            check_resources(
+                doc,
+                &resources,
+                &mut HashSet::new(),
+                &mut HashSet::new(),
+                0,
+                &mut opaque,
+            )?;
             for id in doc.get_page_contents(page) {
                 check_gs(doc, id, &resources, limits.stream, &mut gs_cache)?;
             }
@@ -76,6 +86,7 @@ pub(crate) fn rebuild_with_limits(
                 contexts.entry(id).or_default().push(Context {
                     owner: page,
                     resources: resources.clone(),
+                    opaque,
                 });
             }
             for id in reachable {
@@ -86,6 +97,7 @@ pub(crate) fn rebuild_with_limits(
                         contexts.entry(id).or_default().push(Context {
                             owner: id,
                             resources,
+                            opaque,
                         });
                     }
                 }
@@ -141,7 +153,8 @@ pub(crate) fn rebuild_with_limits(
         if runs.is_empty() {
             continue;
         }
-        let Ok(prepared) = prepare(&raw, doc, resources, &runs, limits) else {
+        let opaque = users.iter().all(|c| c.opaque);
+        let Ok(prepared) = prepare(&raw, doc, resources, &runs, limits, opaque) else {
             continue;
         };
         // Reservar IDs localmente: ni siquiera max_id cambia si hay un error.
@@ -225,13 +238,13 @@ pub(crate) fn rebuild_with_limits(
         changed_streams.push(id);
     }
     if !changed_streams.is_empty() {
-        if let Ok(used) = all_used_names(doc, limits.stream) {
-            for id in changed_streams {
-                remove_unused_images(doc, id, &used);
-            }
+        let shared = inheriting_forms(doc);
+        for id in changed_streams {
+            remove_unused_images(doc, id, &shared, limits.stream);
         }
     }
     stats.dpi = rebuilt_dpi(doc, &new_images, limits.stream);
+    stats.ids = new_images;
     stats
 }
 
@@ -239,6 +252,11 @@ pub(crate) fn rebuild_with_limits(
 struct Context {
     owner: ObjectId,
     resources: Dictionary,
+    /// La página no tiene ExtGState con alfa, blend ni máscara. Si no, una
+    /// racha sólo se reconstruye cuando sus pinturas no se superponen: con
+    /// un estado constante, cada píxel se compone una sola vez igual que la
+    /// imagen que la reemplaza.
+    opaque: bool,
 }
 
 fn resolve<'a>(doc: &'a Document, object: &'a Object) -> Result<&'a Object> {
@@ -310,6 +328,7 @@ fn check_resources(
     forms: &mut HashSet<ObjectId>,
     stack: &mut HashSet<ObjectId>,
     depth: usize,
+    opaque: &mut bool,
 ) -> Result<()> {
     if depth > 32 {
         return Err(());
@@ -321,10 +340,12 @@ fn check_resources(
         }
         for (_, object) in &resource_dict(doc, resources, b"ExtGState")? {
             let state = resolve(doc, object)?.as_dict().map_err(|_| ())?;
+            // Alfa, blend o máscara no bloquean: marcan la página como no
+            // opaca y `prepare` exige entonces rachas sin superposición.
             for key in [b"CA".as_slice(), b"ca".as_slice()] {
                 if let Ok(value) = state.get(key) {
-                    if resolve(doc, value)?.as_float().map_err(|_| ())? != 1.0 {
-                        return Err(());
+                    if resolve(doc, value)?.as_float().ok() != Some(1.0) {
+                        *opaque = false;
                     }
                 }
             }
@@ -333,8 +354,8 @@ fn check_resources(
                 (b"SMask", b"None"),
             ] {
                 if let Ok(value) = state.get(key) {
-                    if resolve(doc, value)?.as_name().map_err(|_| ())? != normal {
-                        return Err(());
+                    if resolve(doc, value)?.as_name().ok() != Some(normal) {
+                        *opaque = false;
                     }
                 }
             }
@@ -371,9 +392,12 @@ fn check_resources(
             Ok(resources.clone())
         };
         let nested_valid = nested
-            .and_then(|r| check_resources(doc, &r, forms, stack, depth + 1))
+            .and_then(|r| check_resources(doc, &r, forms, stack, depth + 1, opaque))
             .is_ok();
-        if stream.dict.has(b"Group") || !nested_valid {
+        // Un /Group de transparencia no cambia el render cuando todo lo que
+        // se pinta es opaco y Normal (ya exigido arriba a los ExtGState):
+        // PDF24/Ghostscript lo pone en cada form despedazado (doc-RASTER).
+        if !nested_valid {
             valid = false;
         }
         stack.remove(&id);
@@ -969,6 +993,23 @@ fn strip(
     if !matches!(paint.code, b"BI" | b"Do") {
         return Ok(None);
     }
+    // Lo que no cumple las condiciones de tira no es error: queda como
+    // contenido normal (el `walk` lo recorre y corta la racha).
+    Ok(strip_parts(probe, cm, paint, doc, resources, limits)
+        .ok()
+        .map(|(strip, end)| {
+            lex.pos = end;
+            strip
+        }))
+}
+fn strip_parts<'a>(
+    mut probe: Lexer<'a>,
+    cm: Op<'a>,
+    paint: Op<'a>,
+    doc: &Document,
+    resources: &Dictionary,
+    limits: Limits,
+) -> Result<(Strip, usize)> {
     let mut matrix = [0i32; 6];
     for (index, value) in matrix.iter_mut().enumerate() {
         *value = integer(cm.args[index])?;
@@ -988,7 +1029,7 @@ fn strip(
             .as_stream()
             .map_err(|_| ())?;
         if image.dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Image") {
-            return Ok(None);
+            return Err(());
         }
         (
             image.dict.clone(),
@@ -1005,15 +1046,17 @@ fn strip(
         return Err(());
     }
     let (x, y, d) = (matrix[4], matrix[5], matrix[3]);
-    *lex = probe;
-    Ok(Some(Strip {
-        bounds: [x, y.min(y + d), x + w as i32, y.max(y + d)],
-        width: w,
-        height: h,
-        channels,
-        flipped: d < 0,
-        pixels: data,
-    }))
+    Ok((
+        Strip {
+            bounds: [x, y.min(y + d), x + w as i32, y.max(y + d)],
+            width: w,
+            height: h,
+            channels,
+            flipped: d < 0,
+            pixels: data,
+        },
+        probe.pos,
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -1066,8 +1109,9 @@ fn walk(
     doc: &Document,
     resources: &Dictionary,
     limits: Limits,
-    mut paint: impl FnMut(Paint) -> Result<()>,
-    mut boundary: impl FnMut(Boundary) -> Result<()>,
+    // `dyn`: una sola copia de `walk` en el wasm para `detect` y `prepare`.
+    paint: &mut dyn FnMut(Paint) -> Result<()>,
+    boundary: &mut dyn FnMut(Boundary) -> Result<()>,
 ) -> Result<()> {
     let mut lex = Lexer { raw, pos: 0 };
     let mut color: Option<Color> = None;
@@ -1094,25 +1138,41 @@ fn walk(
             }
             b"re" => {
                 op.count(4)?;
-                let (x, y, w, h) = (
-                    integer(op.args[0])?,
-                    integer(op.args[1])?,
-                    integer(op.args[2])?,
-                    integer(op.args[3])?,
+                for t in &op.args[..4] {
+                    number(t)?;
+                }
+                // `re` sin `f`/`f*` detrás (clip, trazo, trayecto que sigue):
+                // contenido normal; el operador siguiente se procesa aparte.
+                let mut peek = lex.clone();
+                let fill = match peek.operation()? {
+                    Some(f) if matches!(f.code, b"f" | b"f*") && f.len == 0 => f,
+                    _ => {
+                        boundary(Boundary::Split)?;
+                        continue;
+                    }
+                };
+                lex = peek;
+                let grid = (
+                    integer(op.args[0]),
+                    integer(op.args[1]),
+                    integer(op.args[2]),
+                    integer(op.args[3]),
                 );
-                if w <= 0 || h <= 0 {
-                    return Err(());
-                }
-                let fill = lex.operation()?.ok_or(())?;
-                fill.count(0)?;
-                if !matches!(fill.code, b"f" | b"f*") {
-                    return Err(());
-                }
+                let (Ok(x), Ok(y), Ok(w), Ok(h)) = grid else {
+                    // Relleno fuera de la grilla (p. ej. el fondo de página
+                    // que abre cada form): pintura normal que corta la racha.
+                    boundary(Boundary::Split)?;
+                    continue;
+                };
+                let Some(known) = color.filter(|_| w > 0 && h > 0) else {
+                    boundary(Boundary::Split)?;
+                    continue;
+                };
                 paint(Paint {
                     start: op.start,
                     end: fill.end,
                     bounds: [x, y, x + w, y + h],
-                    color: Some(color.ok_or(())?),
+                    color: Some(known),
                     strip: None,
                 })?;
             }
@@ -1149,6 +1209,14 @@ fn walk(
                 }
                 boundary(Boundary::Split)?;
             }
+            b"gs" => {
+                // Cambia el estado gráfico: corta la racha. Las rachas no
+                // contienen `gs`, así que cada una se pinta con un estado
+                // constante (y con superposición sólo si es opaco).
+                op.count(1)?;
+                name(op.args[0])?;
+                boundary(Boundary::Split)?;
+            }
             b"BMC" | b"BDC" => {
                 op.count(if op.code == b"BMC" { 1 } else { 2 })?;
                 name(op.args[0])?;
@@ -1160,7 +1228,21 @@ fn walk(
                 marks = marks.checked_sub(1).ok_or(())?;
                 boundary(Boundary::Neutral((op.start, op.end)))?;
             }
-            _ => return Err(()),
+            b"BI" => {
+                // Imagen inline que no es tira: contenido normal.
+                op.count(0)?;
+                inline_image(&mut lex, limits)?;
+                boundary(Boundary::Split)?;
+            }
+            _ => {
+                // Cualquier otro operador es contenido normal que corta la
+                // racha. Los que cambian el espacio o el color de relleno por
+                // una vía que no seguimos dejan el color desconocido.
+                if matches!(op.code, b"k" | b"cs" | b"sc" | b"scn") {
+                    color = None;
+                }
+                boundary(Boundary::Split)?;
+            }
         }
     }
     if !colors.is_empty() || marks != 0 {
@@ -1169,22 +1251,36 @@ fn walk(
     boundary(Boundary::Split)
 }
 fn empty_clip(lex: &Lexer<'_>) -> Result<Option<usize>> {
+    // `q <trayecto> W|W* n Q` sin pintura: no cambia nada fuera del q/Q.
+    // El trayecto puede ser `re` o `m`/`l`/`c`/`v`/`y`/`h` (doc-RASTER usa
+    // ambos).
     let mut p = lex.clone();
-    let Some(rect) = p.operation()? else {
-        return Ok(None);
-    };
-    if rect.code != b"re" {
-        return Ok(None);
-    }
-    rect.count(4)?;
-    for a in &rect.args[..4] {
-        number(a)?;
-    }
-    for allowed in [b"W".as_slice(), b"n", b"Q"] {
-        let op = p.operation()?.ok_or(())?;
-        op.count(0)?;
-        if op.code != allowed && !(allowed == b"W" && op.code == b"W*") {
+    let mut segments = 0usize;
+    loop {
+        let Some(op) = p.operation()? else {
             return Ok(None);
+        };
+        let arity = match op.code {
+            b"re" => 4,
+            b"m" | b"l" => 2,
+            b"c" => 6,
+            b"v" | b"y" => 4,
+            b"h" => 0,
+            b"W" | b"W*" if segments > 0 && op.len == 0 => break,
+            _ => return Ok(None),
+        };
+        if op.count(arity).is_err() || op.args[..arity].iter().any(|a| number(a).is_err()) {
+            return Ok(None);
+        }
+        segments += 1;
+        if segments > 4096 {
+            return Ok(None);
+        }
+    }
+    for allowed in [b"n".as_slice(), b"Q"] {
+        match p.operation()? {
+            Some(op) if op.code == allowed && op.len == 0 => {}
+            _ => return Ok(None),
         }
     }
     Ok(Some(p.pos))
@@ -1207,7 +1303,7 @@ fn detect(raw: &[u8], doc: &Document, resources: &Dictionary, limits: Limits) ->
         doc,
         resources,
         limits,
-        |p| {
+        &mut |p| {
             let mut current = current.borrow_mut();
             let r = current.get_or_insert_with(|| Run {
                 start: p.start,
@@ -1233,7 +1329,7 @@ fn detect(raw: &[u8], doc: &Document, resources: &Dictionary, limits: Limits) ->
             dimensions(r.bounds, r.gray, limits)?;
             Ok(())
         },
-        |event| {
+        &mut |event| {
             match event {
                 Boundary::Neutral(span) => {
                     if let Some(r) = current.borrow_mut().as_mut() {
@@ -1280,6 +1376,7 @@ fn prepare(
     resources: &Dictionary,
     runs: &[Run],
     limits: Limits,
+    opaque: bool,
 ) -> Result<Vec<Raster>> {
     let mut result = Vec::new();
     let mut index = 0;
@@ -1289,7 +1386,7 @@ fn prepare(
         doc,
         resources,
         limits,
-        |p| {
+        &mut |p| {
             while index < runs.len() && p.start > runs[index].end {
                 if let Some((bitmap, mask)) = active.take() {
                     result.push(finish_raster(&runs[index], limits, &bitmap, &mask)?);
@@ -1325,6 +1422,9 @@ fn prepare(
                             [s.pixels[at], s.pixels[at + 1], s.pixels[at + 2]]
                         }
                     };
+                    if !opaque && mask[dest] != 0 {
+                        return Err(());
+                    }
                     bitmap[dest * channels..(dest + 1) * channels]
                         .copy_from_slice(&rgb[..channels]);
                     mask[dest] = 255;
@@ -1332,7 +1432,7 @@ fn prepare(
             }
             Ok(())
         },
-        |_| Ok(()),
+        &mut |_| Ok(()),
     )?;
     if let Some((bitmap, mask)) = active {
         result.push(finish_raster(&runs[index], limits, &bitmap, &mask)?);
@@ -1373,17 +1473,24 @@ fn used_names(raw: &[u8]) -> Result<HashSet<Vec<u8>>> {
     }
     Ok(names)
 }
-fn all_used_names(doc: &Document, cap: u64) -> Result<HashSet<Vec<u8>>> {
-    let mut ids = HashSet::new();
-    for page in doc.get_pages().into_values() {
-        ids.extend(doc.get_page_contents(page));
-    }
-    ids.extend(doc.objects.iter().filter_map(|(&id, o)| {
-        let s = o.as_stream().ok()?;
-        (s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form")).then_some(id)
-    }));
+/// Forms sin `/Resources` propios: resuelven nombres en los del llamador,
+/// así que pueden usar los de cualquier dueño.
+fn inheriting_forms(doc: &Document) -> Vec<ObjectId> {
+    doc.objects
+        .iter()
+        .filter_map(|(&id, o)| {
+            let s = o.as_stream().ok()?;
+            (s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form")
+                && !s.dict.has(b"Resources"))
+            .then_some(id)
+        })
+        .collect()
+}
+/// Nombres que pueden resolverse en los recursos de un dueño: los de sus
+/// propios contenidos y los de los forms que heredan recursos.
+fn owner_used_names(doc: &Document, streams: &[ObjectId], cap: u64) -> Result<HashSet<Vec<u8>>> {
     let mut names = HashSet::new();
-    for id in ids {
+    for &id in streams {
         let stream = doc
             .get_object(id)
             .and_then(Object::as_stream)
@@ -1392,7 +1499,7 @@ fn all_used_names(doc: &Document, cap: u64) -> Result<HashSet<Vec<u8>>> {
     }
     Ok(names)
 }
-fn remove_unused_images(doc: &mut Document, changed: ObjectId, used: &HashSet<Vec<u8>>) {
+fn remove_unused_images(doc: &mut Document, changed: ObjectId, shared: &[ObjectId], cap: u64) {
     // Un dueño puede tener varios Contents. Comprobarlos juntos antes de
     // retirar nombres; los diccionarios se clonan, nunca se edita el compartido.
     let owners: Vec<_> = doc
@@ -1403,13 +1510,28 @@ fn remove_unused_images(doc: &mut Document, changed: ObjectId, used: &HashSet<Ve
             Object::Dictionary(d)
                 if d.get(b"Type").and_then(Object::as_name).ok() == Some(b"Page") =>
             {
-                let contents = doc.get_page_contents(id);
-                contents.contains(&changed).then_some((id, contents))
+                // También las páginas que llegan al stream cambiado por un
+                // form: un form puede resolver nombres en los recursos de la
+                // página (doc-RASTER pone ahí las tiras). Cuentan todos los
+                // contenidos y forms alcanzables desde la página.
+                let mut streams = doc.get_page_contents(id);
+                let mut reachable = HashSet::new();
+                if let Ok(resources) = page_resources(doc, id) {
+                    collect_forms(doc, &resources, &mut reachable);
+                }
+                let hit = streams.contains(&changed) || reachable.contains(&changed);
+                streams.extend(reachable);
+                hit.then_some((id, streams))
             }
             _ => None,
         })
         .collect();
-    for (owner, _) in owners {
+    for (owner, mut streams) in owners {
+        streams.extend_from_slice(shared);
+        // Si algún contenido no se puede leer, no se sabe qué usa: no tocar.
+        let Ok(used) = owner_used_names(doc, &streams, cap) else {
+            continue;
+        };
         let dict = match doc.get_object(owner) {
             Ok(Object::Stream(s)) => &s.dict,
             Ok(Object::Dictionary(d)) => d,

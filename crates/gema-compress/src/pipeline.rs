@@ -116,7 +116,7 @@ pub fn compress_with_control(
     if cancel.is_cancelled() {
         return Err(GemaError::Cancelled);
     }
-    let rebuilt = if opts.max_image_bytes.is_none() && opts.max_stream_bytes.is_none() {
+    let mut rebuilt = if opts.max_image_bytes.is_none() && opts.max_stream_bytes.is_none() {
         crate::raster_rebuild::rebuild_banded_rasters(&mut doc)
     } else {
         crate::raster_rebuild::rebuild_with_limits(
@@ -128,6 +128,7 @@ pub fn compress_with_control(
     // DPI y evidencia de escaneo comparten el mismo recorrido de content
     // streams, evitando duplicar el costo durante la compresión.
     let (mut dpi_map, has_scanned_pages) = crate::geometry::document_geometry(&doc);
+    let rebuilt_ids = std::mem::take(&mut rebuilt.ids);
     for (id, dpi) in rebuilt.dpi {
         dpi_map
             .entry(id)
@@ -232,6 +233,7 @@ pub fn compress_with_control(
         effective_dpi: dpi_map.get(&id).copied(),
         preserve: preserve.contains(&id),
         is_smask: smask_ids.contains(&id),
+        scan_raster: rebuilt_ids.contains(&id),
     };
 
     // Cache de búsquedas perceptuales por-documento (cierre §1): copias

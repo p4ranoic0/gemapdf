@@ -774,6 +774,10 @@ pub(crate) struct ImageParams {
     /// pérdida (Flate) y desactiva el downsampling, para no mover valores de
     /// transparencia.
     pub(crate) is_smask: bool,
+    /// Raster reconstruido por `raster_rebuild` (escaneo despedazado en
+    /// rects-píxel o tiras): es un escaneo por procedencia, así que va a JPEG
+    /// aunque el clasificador lo vea como línea (los rects cuantizan el grano).
+    pub(crate) scan_raster: bool,
 }
 
 /// Etapas 1-4 (read-only sobre el doc) — decide qué hacer con una imagen XObject
@@ -861,6 +865,9 @@ pub(crate) fn prepare_image(
     // Transcodificado de PRIMERA generación: la fuente llegó sin pérdida y sale
     // como JPEG. `transform` no toca el codec (sólo avisa por alfa), así que
     // decidirlo acá es equivalente a decidirlo después. Ver `transcode_dpi`.
+    if p.scan_raster && !p.is_smask && decoded.lossless_source {
+        decoded.codec = Codec::Jpeg;
+    }
     let first_gen = decoded.lossless_source && decoded.codec == Codec::Jpeg;
     let target_dpi = match p.transcode_dpi {
         Some(dpi) if first_gen => dpi,
