@@ -3,6 +3,34 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.13.0 — 2026-12-03
+
+### Added
+
+- Banded-scan reconstruction. Some PDF printers (seen with PDF24 Creator plus
+  Ghostscript) break each scanned page into hundreds of thousands of filled
+  rectangles, one per run of equal pixels, or into image strips one or two
+  pixels tall, inline or as XObjects. Neither can be downsampled, so such files
+  barely shrank. A new pass detects runs of at least 256 such paints on an
+  integer grid, repaints them into one bitmap at their native resolution (with
+  a soft mask where nothing was painted), replaces the run with a single image
+  in the same place, and lets the usual pipeline transcode it to JPEG.
+- Conservative by construction: other operators split a run instead of being
+  absorbed; colors outside DeviceRGB/DeviceGray, unresolvable graphics states
+  and malformed content leave the stream untouched; with inherited
+  transparency a run is rebuilt only if no pixel is painted twice. Strip
+  images left unused are removed from the form and page resources.
+- No API changes.
+
+### Validation
+
+- On the private document that motivated it (100 pages, 90.8 MB), output goes
+  from 86.4 MB to 13.2 MB with the `ebook` profile and 10.5 MB with `screen`,
+  and passes the internal legibility gate. The other 24 documents of the
+  private corpus come out byte-for-byte the same size as with 0.12.2.
+- A new fuzz target, `raster_rebuild`, runs in the daily CI job.
+- The WASM artifact grows 87,140 bytes (34,129 with `gzip -9`).
+
 ## 0.12.2 — 2026-11-28
 
 ### Changed
