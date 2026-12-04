@@ -80,10 +80,14 @@
 #             techo subido por decisión de HG (2026-11-28): −5,2 MB (−2,2 %) en 13 documentos del
 #             corpus con render y texto idénticos. Medido en macOS desde el checkout principal.
 #
+#   0.13.0    reconstrucción de escaneos despedazados (rects y tiras)  1769294  +87140  694104 +34129
+#             techo subido por decisión de HG (2026-12-03): doc-RASTER 90,8 → 13,2 MB (ebook) con
+#             calidad PASA; el resto del corpus queda idéntico. Medido en macOS desde el checkout principal.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1682154}"
+CEILING="${1:-1769294}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1
