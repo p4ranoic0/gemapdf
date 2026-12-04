@@ -46,7 +46,7 @@ pipeline (parse, decode, downsample, re-encode, rewrite) in pure Rust, with no
 GPL/AGPL code anywhere in the tree. The payoff:
 
 - **WASM bundle size:** 1.69 MB pre-gzip (1,769,294 bytes), 0.66 MB with
-  `gzip -9` (694,104 bytes), versus ~14 MB for
+  `gzip -9` (694,089 bytes), versus ~14 MB for
   `ghostscript-wasm` (measured on the `wasm-pack build --target web` output of
   `crates/gema-wasm` at 0.13.0 — `pkg/gema_wasm_bg.wasm`, the artifact published
   as `wasm-v0.13.0`; MB here
