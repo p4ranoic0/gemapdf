@@ -88,10 +88,14 @@
 #             techo subido por decisión de HG (2026-12-16): list_images/edit_images en gema-edit y
 #             gema-wasm, paridad con editores de escritorio. Medido en macOS desde un worktree.
 #
+#   0.14.1    content streams ASCII85/ASCIIHex en gema-edit               1831331  +1639   718219 +773
+#             techo subido por decisión de HG (2026-12-16): los PDFs de ReportLab ([/A85 /Fl]) no
+#             se podían editar ni listar sus imágenes. Medido en macOS desde un worktree.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1829692}"
+CEILING="${1:-1831331}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1

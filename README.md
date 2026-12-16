@@ -45,11 +45,11 @@ GemaPDF takes a different approach: implement the actual PDF image-compression
 pipeline (parse, decode, downsample, re-encode, rewrite) in pure Rust, with no
 GPL/AGPL code anywhere in the tree. The payoff:
 
-- **WASM bundle size:** 1.74 MB pre-gzip (1,829,692 bytes), 0.68 MB with
-  `gzip -9` (717,446 bytes), versus ~14 MB for
+- **WASM bundle size:** 1.75 MB pre-gzip (1,831,331 bytes), 0.68 MB with
+  `gzip -9` (718,219 bytes), versus ~14 MB for
   `ghostscript-wasm` (measured on the `wasm-pack build --target web` output of
-  `crates/gema-wasm` at 0.14.0 — `pkg/gema_wasm_bg.wasm`, the artifact published
-  as `wasm-v0.14.0`; MB here
+  `crates/gema-wasm` at 0.14.1 — `pkg/gema_wasm_bg.wasm`, the artifact published
+  as `wasm-v0.14.1`; MB here
   means MiB; there is no Ghostscript in the dependency graph to
   compare against, so the 14 MB figure is the published size of AGPL
   ghostscript-wasm builds).
