@@ -84,14 +84,14 @@
 #             techo subido por decisión de HG (2026-12-03): doc-RASTER 90,8 → 13,2 MB (ebook) con
 #             calidad PASA; el resto del corpus queda idéntico. Medido en macOS desde el checkout principal.
 #
-#   0.14.0    mover, redimensionar y borrar imágenes existentes  1829503  +60209  717382 +23293
+#   0.14.0    mover, redimensionar y borrar imágenes existentes  1829692  +60398  717446 +23357
 #             techo subido por decisión de HG (2026-12-16): list_images/edit_images en gema-edit y
 #             gema-wasm, paridad con editores de escritorio. Medido en macOS desde un worktree.
 #
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1829503}"
+CEILING="${1:-1829692}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1

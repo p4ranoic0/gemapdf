@@ -3,20 +3,29 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Sin publicar
+## 0.14.0 — 2026-12-16
 
-- `gema-edit`: `list_images` y `edit_images` enumeran, mueven, redimensionan y
-  borran invocaciones de imágenes existentes, incluidas inline, sin recomprimir
-  sus bytes. Conservan los demás operadores, comprueban selecciones obsoletas
-  y admiten CTM rotadas o sesgadas. Los índices son los originales por página;
-  las cajas usan coordenadas de usuario sin aplicar `/Rotate` ni trasladar el
-  MediaBox. Las imágenes dentro de Forms no se enumeran en esta versión.
-- El borrado retira recursos y objetos de imagen cuando ya no se usan; el
-  informe indica `bytes_removed` y firmas digitales. Si otra página, Form o
-  referencia conserva la imagen, o no puede comprobarse su uso, los bytes se
-  conservan y el indicador es falso.
-- `gema-wasm`: bindings `list_images` y `edit_images` con informe serializable.
-- Nuevo target de fuzz `edit_images`, incluido en el CI diario.
+### Added
+
+- `gema-edit`: `list_images` and `edit_images` list, move, resize and delete
+  existing image invocations on a page, inline images included, without
+  re-encoding their bytes. Moving or resizing wraps the invocation in
+  `q M cm … Q`, so other operators stay byte for byte; rotated or skewed CTMs
+  are supported. Indices are the original per-page ordinals; boxes use PDF
+  user space (no `/Rotate`, no MediaBox shift), like `TextRegion`.
+- Deleting removes the invocation and, when nothing else draws the image,
+  its resource entry and the image object itself. The report says so in
+  `bytes_removed` and carries the signature indicators; if another page, Form
+  or reference still uses the image, or its use cannot be checked, the bytes
+  stay and the flag is false.
+- Stale selections, singular matrices and invalid target boxes are skipped
+  with their own status instead of failing the document.
+- `gema-wasm`: `list_images` and `edit_images` bindings.
+- New fuzz target `edit_images`, part of the daily CI run.
+
+### Limits
+
+- Images drawn inside Form XObjects are not listed in this version.
 
 ## 0.13.0 — 2026-12-03
 

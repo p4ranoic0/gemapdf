@@ -45,11 +45,11 @@ GemaPDF takes a different approach: implement the actual PDF image-compression
 pipeline (parse, decode, downsample, re-encode, rewrite) in pure Rust, with no
 GPL/AGPL code anywhere in the tree. The payoff:
 
-- **WASM bundle size:** 1.69 MB pre-gzip (1,769,294 bytes), 0.66 MB with
-  `gzip -9` (694,089 bytes), versus ~14 MB for
+- **WASM bundle size:** 1.74 MB pre-gzip (1,829,692 bytes), 0.68 MB with
+  `gzip -9` (717,446 bytes), versus ~14 MB for
   `ghostscript-wasm` (measured on the `wasm-pack build --target web` output of
-  `crates/gema-wasm` at 0.13.0 — `pkg/gema_wasm_bg.wasm`, the artifact published
-  as `wasm-v0.13.0`; MB here
+  `crates/gema-wasm` at 0.14.0 — `pkg/gema_wasm_bg.wasm`, the artifact published
+  as `wasm-v0.14.0`; MB here
   means MiB; there is no Ghostscript in the dependency graph to
   compare against, so the 14 MB figure is the published size of AGPL
   ghostscript-wasm builds).
@@ -438,6 +438,11 @@ private.
   report fixtures with struct literals. `#[non_exhaustive]` on a struct forbids
   the literal from another crate *even with* `..Default::default()`, so it is not
   used. Adding a field is a breaking change.
+
+Version 0.14.0 adds `list_images` and `edit_images` to `gema-edit` (and to
+`gema-wasm`): an image already drawn on a page can be moved, resized or
+deleted without re-encoding it, and a deleted image's bytes leave the file
+when nothing else uses them.
 
 Version 0.13.0 changes no types. Scans that a PDF printer broke into one filled
 rectangle per pixel run, or into image strips one or two pixels tall, are put
