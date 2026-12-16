@@ -1,4 +1,5 @@
 //! Edición de invocaciones de imágenes sin recodificar sus streams.
+mod clipping;
 mod content;
 mod geometry;
 mod parser;
@@ -10,6 +11,7 @@ use crate::inspect::Inspector;
 use crate::options::BudgetMeter;
 use crate::stream_read::StreamReadError;
 use crate::{EditError, EditOptions, LimitKind};
+use clipping::ImageClip;
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 use parser::Invocation;
 use std::collections::{BTreeMap, HashSet};
@@ -88,6 +90,10 @@ fn page_images(
 /// Inline admite datos crudos Gray/RGB/CMYK o máscara, y filtros únicos
 /// Flate, ASCIIHex, ASCII85 y DCT. Otros filtros o espacios de color inline
 /// cuya longitud no se pueda medir se rechazan como contenido no soportado.
+/// Con clips explícitos, `rect` intersecta las cajas de sus paths y de la
+/// imagen. Se omiten intersecciones vacías y clips que no puedan moverse en
+/// un grupo `q … Q` exclusivo de esa imagen (por ejemplo, compartidos con
+/// texto). Los índices conservan los ordinales de las invocaciones omitidas.
 pub fn list_images(input: &[u8], opts: &EditOptions) -> Result<Vec<PageImage>, EditError> {
     let doc = load(input, opts)?;
     if doc.is_encrypted() {
@@ -105,6 +111,14 @@ pub fn list_images(input: &[u8], opts: &EditOptions) -> Result<Vec<PageImage>, E
         };
         for (index, image) in images.into_iter().enumerate() {
             let invocation = image.invocation;
+            let rect = match invocation.clip {
+                ImageClip::Unclipped => invocation.ctm.bounds(),
+                ImageClip::Group {
+                    visible: Some(rect),
+                    ..
+                } => rect,
+                _ => continue,
+            };
             out.push(PageImage {
                 page: number - 1,
                 index: index as u32,
@@ -112,7 +126,7 @@ pub fn list_images(input: &[u8], opts: &EditOptions) -> Result<Vec<PageImage>, E
                     .name
                     .as_ref()
                     .map(|n| String::from_utf8_lossy(n).into_owned()),
-                rect: invocation.ctm.bounds(),
+                rect,
                 inline: invocation.name.is_none(),
             });
         }
@@ -130,6 +144,9 @@ pub fn list_images(input: &[u8], opts: &EditOptions) -> Result<Vec<PageImage>, E
 /// cuando se pudo retirar el stream original y comprobar la eliminación del
 /// objeto de imagen. Ante usos, referencias o contenido sin inspeccionar se
 /// conserva el objeto y se informa `false`.
+/// Los grupos con clip exclusivo se mueven completos y `expected` usa su
+/// caja visible. Los clips compartidos o con intersección vacía devuelven
+/// `skipped_clipped`, también al solicitar un borrado.
 pub fn edit_images(
     input: &[u8],
     edits: &[ImageEdit],
@@ -203,37 +220,58 @@ pub fn edit_images(
                 continue;
             };
             let invocation = &image.invocation;
-            let status =
-                if invocation.ctm.bounds().stale(edit.expected) || selected.contains(&edit.index) {
-                    ImageEditStatus::SkippedStaleSelection
-                } else {
-                    let replacement = if let Some(target) = edit.target {
-                        let Some(matrix) = invocation.ctm.mapping(target) else {
-                            report.edits[i].status = ImageEditStatus::SkippedSingularMatrix;
-                            continue;
-                        };
-                        let [a, b, c, d, e, f] = matrix.0;
-                        // Display de f64 en Rust escribe decimal, sin exponente PDF.
-                        let mut bytes = format!("\nq {a} {b} {c} {d} {e} {f} cm\n").into_bytes();
-                        bytes.extend_from_slice(&raw[invocation.span.clone()]);
-                        bytes.extend_from_slice(b"\nQ\n");
-                        bytes
-                    } else {
-                        deleted.push((
-                            i,
-                            image.object,
-                            original_streams.clone(),
-                            image
-                                .object
-                                .is_none()
-                                .then(|| raw[invocation.span.clone()].to_vec()),
-                        ));
-                        b"\n".to_vec()
+            let visible = match invocation.clip {
+                ImageClip::Unclipped => invocation.ctm.bounds(),
+                ImageClip::Group {
+                    visible: Some(rect),
+                    ..
+                } => rect,
+                _ => {
+                    report.edits[i].status = ImageEditStatus::SkippedClipped;
+                    continue;
+                }
+            };
+            let status = if visible.stale(edit.expected) || selected.contains(&edit.index) {
+                ImageEditStatus::SkippedStaleSelection
+            } else {
+                let replacement = if let Some(target) = edit.target {
+                    let matrix = match invocation.clip {
+                        ImageClip::Group { ctm, .. } => ctm.mapping_rect(visible, target),
+                        _ => invocation.ctm.mapping(target),
                     };
-                    selected.insert(edit.index);
-                    patches.insert(invocation.span.start, (invocation.span.end, replacement));
-                    ImageEditStatus::Applied
+                    let Some(matrix) = matrix else {
+                        report.edits[i].status = ImageEditStatus::SkippedSingularMatrix;
+                        continue;
+                    };
+                    let [a, b, c, d, e, f] = matrix.0;
+                    if let ImageClip::Group { insert, .. } = invocation.clip {
+                        let bytes = format!("\n{a} {b} {c} {d} {e} {f} cm\n").into_bytes();
+                        patches.insert(insert, (insert, bytes));
+                        selected.insert(edit.index);
+                        report.edits[i].status = ImageEditStatus::Applied;
+                        continue;
+                    }
+                    // Display de f64 en Rust escribe decimal, sin exponente PDF.
+                    let mut bytes = format!("\nq {a} {b} {c} {d} {e} {f} cm\n").into_bytes();
+                    bytes.extend_from_slice(&raw[invocation.span.clone()]);
+                    bytes.extend_from_slice(b"\nQ\n");
+                    bytes
+                } else {
+                    deleted.push((
+                        i,
+                        image.object,
+                        original_streams.clone(),
+                        image
+                            .object
+                            .is_none()
+                            .then(|| raw[invocation.span.clone()].to_vec()),
+                    ));
+                    b"\n".to_vec()
                 };
+                selected.insert(edit.index);
+                patches.insert(invocation.span.start, (invocation.span.end, replacement));
+                ImageEditStatus::Applied
+            };
             report.edits[i].status = status;
         }
         if patches.is_empty() {

@@ -36,6 +36,10 @@ impl Affine {
     }
 
     pub fn mapping(self, target: Rect) -> Option<Self> {
+        self.mapping_rect(self.bounds(), target)
+    }
+
+    pub fn mapping_rect(self, old: Rect, target: Rect) -> Option<Self> {
         let [a, b, c, d, e, f] = self.0;
         let det = a * d - b * c;
         if !det.is_finite() || det == 0. {
@@ -49,11 +53,15 @@ impl Affine {
             (c * f - d * e) / det,
             (b * e - a * f) / det,
         ]);
-        let old = self.bounds();
         let sx = target.width / old.width;
         let sy = target.height / old.height;
         let map = Self([sx, 0., 0., sy, target.x - old.x * sx, target.y - old.y * sy]);
         let wrapped = self.mul(map).mul(inverse);
         wrapped.0.iter().all(|v| v.is_finite()).then_some(wrapped)
+    }
+
+    pub fn point(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [a, b, c, d, e, f] = self.0;
+        [a * x + c * y + e, b * x + d * y + f]
     }
 }

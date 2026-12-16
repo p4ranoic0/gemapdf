@@ -872,3 +872,295 @@ fn inline_repeated_in_contents_keeps_bytes_removed_false() {
     assert!(!result.report.edits[0].bytes_removed);
     assert_eq!(list_images(&result.output, &opts()).unwrap().len(), 1);
 }
+
+const CLIPPED: &[u8] = b"q\nn 43 389.8898 509.2756 257 re W* n\nq\n509.2756 0 0 337.8609 43 310.6461 cm\n/Im0 Do\nQ\nQ";
+const VISIBLE: Rect = Rect {
+    x: 43.,
+    y: 389.8898,
+    width: 509.2756,
+    height: 257.,
+};
+const SHARED_CLIP: &[u8] =
+    b"q 10 20 100 50 re W n q 100 0 0 50 10 20 cm /Im0 Do Q BT (shared) Tj ET Q";
+
+#[test]
+fn clipped_image_lists_visible_box() {
+    let images = list_images(&Fixture::new(CLIPPED).bytes(), &opts()).unwrap();
+    assert_eq!(images.len(), 1);
+    rect_eq(images[0].rect, VISIBLE);
+}
+
+#[test]
+fn clipped_image_moves_with_its_clip() {
+    let target = Rect {
+        x: VISIBLE.x + 10.,
+        y: VISIBLE.y - 20.,
+        ..VISIBLE
+    };
+    let result = single(&Fixture::new(CLIPPED).bytes(), VISIBLE, Some(target));
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+    let images = list_images(&result.output, &opts()).unwrap();
+    assert_eq!(images.len(), 1);
+    rect_eq(images[0].rect, target);
+    let raw = content(&result.output, 1);
+    let ops = lopdf::content::Content::decode(&raw).unwrap().operations;
+    let original = lopdf::content::Content::decode(CLIPPED).unwrap().operations;
+    assert_eq!(ops.len(), original.len() + 1);
+    assert_eq!(ops[0].operator, "q");
+    assert_eq!(ops[1].operator, "cm");
+    // Conserva literalmente el clip y la invocación; no añade otro q/Q.
+    assert!(raw.ends_with(&CLIPPED[1..]));
+}
+
+#[test]
+fn clipped_image_resizes_with_its_clip() {
+    let target = Rect {
+        x: 17.,
+        y: 90.,
+        width: VISIBLE.width * 0.5,
+        height: VISIBLE.height * 1.75,
+    };
+    let result = single(&Fixture::new(CLIPPED).bytes(), VISIBLE, Some(target));
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        target,
+    );
+    // Una segunda edición vuelve a usar la caja visible ya transformada.
+    let again = single(&result.output, target, Some(VISIBLE));
+    assert_eq!(again.report.edits[0].status, Status::Applied);
+    rect_eq(
+        list_images(&again.output, &opts()).unwrap()[0].rect,
+        VISIBLE,
+    );
+}
+
+#[test]
+fn clip_shared_with_text_is_not_listed() {
+    assert!(list_images(&Fixture::new(SHARED_CLIP).bytes(), &opts())
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn edit_on_it_is_skipped_clipped() {
+    let input = Fixture::new(SHARED_CLIP).bytes();
+    for target in [Some(TARGET), None] {
+        let result = single(&input, OLD, target);
+        assert_eq!(result.report.edits[0].status, Status::SkippedClipped);
+        assert_eq!(result.report.edits[0].status.as_str(), "skipped_clipped");
+        assert!(!result.report.modified);
+        assert!(!result.report.edits[0].bytes_removed);
+        assert_eq!(result.output, input);
+    }
+    #[cfg(feature = "serde")]
+    assert_eq!(
+        serde_json::to_value(Status::SkippedClipped).unwrap(),
+        "skipped_clipped"
+    );
+}
+
+#[test]
+fn unclipped_image_behaviour_unchanged() {
+    let input = Fixture::new(DRAW).bytes();
+    rect_eq(list_images(&input, &opts()).unwrap()[0].rect, OLD);
+    let result = single(&input, OLD, Some(TARGET));
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        TARGET,
+    );
+    let deleted = single(&input, OLD, None);
+    assert_eq!(deleted.report.edits[0].status, Status::Applied);
+    assert!(deleted.report.edits[0].bytes_removed);
+    assert!(list_images(&deleted.output, &opts()).unwrap().is_empty());
+}
+
+#[test]
+fn clip_with_non_identity_ctm_moves_and_resizes() {
+    // La primera variante reproduce el caso del encargo; en la segunda el
+    // q elegido hereda una CTM que exige conjugar la transformación.
+    for raw in [
+        b"q 2 0 0 2 0 0 cm 10 10 50 50 re W n q 100 0 0 100 0 0 cm /Im0 Do Q Q".as_slice(),
+        b"q 2 0 0 2 13 -7 cm 0 0 m 1 1 l S q 10 10 50 50 re W n q 100 0 0 100 0 0 cm /Im0 Do Q Q Q",
+        b"q 2 0.5 -0.25 3 13 -7 cm 0 0 m 1 1 l S q 10 10 50 50 re W n q 100 0 0 100 0 0 cm /Im0 Do Q Q Q",
+    ] {
+        let input = Fixture::new(raw).bytes();
+        let old = list_images(&input, &opts()).unwrap()[0].rect;
+        if raw == b"q 2 0 0 2 0 0 cm 10 10 50 50 re W n q 100 0 0 100 0 0 cm /Im0 Do Q Q" {
+            rect_eq(old, Rect { x: 20., y: 20., width: 100., height: 100. });
+        }
+        let target = Rect { x: old.x + 10., y: old.y - 20., width: old.width * 0.7, height: old.height * 1.3 };
+        let result = single(&input, old, Some(target));
+        assert_eq!(result.report.edits[0].status, Status::Applied);
+        rect_eq(list_images(&result.output, &opts()).unwrap()[0].rect, target);
+    }
+}
+
+#[test]
+fn clipped_image_checks_visible_expected_and_deletes_only_invocation() {
+    let input = Fixture::new(CLIPPED).bytes();
+    let full = Rect {
+        x: 43.,
+        y: 310.6461,
+        width: 509.2756,
+        height: 337.8609,
+    };
+    assert_eq!(
+        single(&input, full, Some(TARGET)).report.edits[0].status,
+        Status::SkippedStaleSelection
+    );
+    let deleted = single(&input, VISIBLE, None);
+    assert_eq!(deleted.report.edits[0].status, Status::Applied);
+    assert!(deleted.report.edits[0].bytes_removed);
+    let start = CLIPPED.windows(7).position(|w| w == b"/Im0 Do").unwrap();
+    let expected = [&CLIPPED[..start], b"\n", &CLIPPED[start + 7..]].concat();
+    assert_eq!(content(&deleted.output, 1), expected);
+}
+
+#[test]
+fn nested_clips_use_outermost_clean_group_and_intersection() {
+    let raw = b"q 1 0 0 1 5 8 cm q 0 0 100 100 re W n q 10 20 50 30 re W* n q 100 0 0 100 0 0 cm /Im0 Do Q Q Q Q";
+    let input = Fixture::new(raw).bytes();
+    let visible = Rect {
+        x: 15.,
+        y: 28.,
+        width: 50.,
+        height: 30.,
+    };
+    rect_eq(list_images(&input, &opts()).unwrap()[0].rect, visible);
+    let result = single(&input, visible, Some(TARGET));
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        TARGET,
+    );
+    let ops = lopdf::content::Content::decode(&content(&result.output, 1))
+        .unwrap()
+        .operations;
+    assert_eq!(ops[1].operator, "cm");
+    assert_eq!(ops[1].operands[4].as_float().unwrap(), 40.);
+    assert_eq!(ops[2].operands[4].as_float().unwrap(), 5.);
+}
+
+#[test]
+fn every_other_paint_operator_prevents_moving_a_shared_clip() {
+    for paint in [
+        "0 0 m 1 1 l S",
+        "0 0 m 1 1 l s",
+        "0 0 1 1 re f",
+        "0 0 1 1 re F",
+        "0 0 1 1 re f*",
+        "0 0 1 1 re B",
+        "0 0 1 1 re B*",
+        "0 0 1 1 re b",
+        "0 0 1 1 re b*",
+        "/Sh0 sh",
+        "/Im0 Do",
+        "BI /W 1 /H 1 /BPC 8 /CS /G ID x EI",
+        "BT (text) Tj ET",
+        "BT [(text)] TJ ET",
+        "BT (text) ' ET",
+        "BT 0 0 (text) \" ET",
+    ] {
+        for before in [true, false] {
+            let draw = "q 100 0 0 50 10 20 cm /Im0 Do Q";
+            let raw = if before {
+                format!("q 10 20 100 50 re W n q {paint} Q {draw} Q")
+            } else {
+                format!("q 10 20 100 50 re W n {draw} q {paint} Q Q")
+            };
+            let input = Fixture::new(raw.as_bytes()).bytes();
+            assert!(list_images(&input, &opts()).unwrap().is_empty(), "{raw}");
+            assert_eq!(
+                single(&input, OLD, Some(TARGET)).report.edits[0].status,
+                Status::SkippedClipped,
+                "{raw}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hidden_and_shared_clips_keep_original_image_indices_and_restore_state() {
+    let raw = [SHARED_CLIP, b" q 500 500 10 10 re W n ", DRAW, b" Q ", DRAW].concat();
+    let input = Fixture::new(&raw).bytes();
+    let images = list_images(&input, &opts()).unwrap();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].index, 2);
+    rect_eq(images[0].rect, OLD);
+    assert_eq!(
+        edit_images(&input, &[request(1, OLD, Some(TARGET))], &opts())
+            .unwrap()
+            .report
+            .edits[0]
+            .status,
+        Status::SkippedClipped
+    );
+    let result = edit_images(&input, &[request(2, OLD, Some(TARGET))], &opts()).unwrap();
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        TARGET,
+    );
+    // Un clip en la raíz no puede trasladarse desde un q interior.
+    let root = Fixture::new(&[b"10 20 100 50 re W n ".as_slice(), DRAW].concat()).bytes();
+    assert!(list_images(&root, &opts()).unwrap().is_empty());
+    assert_eq!(
+        single(&root, OLD, Some(TARGET)).report.edits[0].status,
+        Status::SkippedClipped
+    );
+}
+
+#[test]
+fn clipped_inline_image_moves_without_changing_its_bytes() {
+    let raw =
+        b"q 20 30 40 20 re W n q 100 0 0 50 10 20 cm BI /W 3 /H 1 /BPC 8 /CS /G ID abc EI Q Q";
+    let input = Fixture::new(raw).bytes();
+    let visible = Rect {
+        x: 20.,
+        y: 30.,
+        width: 40.,
+        height: 20.,
+    };
+    let images = list_images(&input, &opts()).unwrap();
+    assert!(images[0].inline);
+    rect_eq(images[0].rect, visible);
+    let result = single(&input, visible, Some(TARGET));
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        TARGET,
+    );
+    assert!(content(&result.output, 1)
+        .windows(7)
+        .any(|w| w == b"abc EI "));
+}
+
+#[test]
+fn curved_clip_uses_curve_extrema_and_closed_paths() {
+    // El punto más alto de esta Bézier está en y=75, no en los controles y=100.
+    for path in [
+        "0 0 m 0 100 100 100 100 0 c h",
+        "0 0 m 0 0 100 100 100 0 c 100 0 l 0 0 l h",
+        "0 0 m 100 100 100 0 v h",
+        "0 0 m 0 100 100 0 y h",
+    ] {
+        let raw = format!("q {path} W n q 100 0 0 100 0 0 cm /Im0 Do Q Q");
+        let input = Fixture::new(raw.as_bytes()).bytes();
+        let old = list_images(&input, &opts()).unwrap()[0].rect;
+        if path == "0 0 m 0 100 100 100 100 0 c h" {
+            rect_eq(
+                old,
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    width: 100.,
+                    height: 75.,
+                },
+            );
+        }
+        let result = single(&input, old, Some(TARGET));
+        rect_eq(
+            list_images(&result.output, &opts()).unwrap()[0].rect,
+            TARGET,
+        );
+    }
+}

@@ -3,13 +3,18 @@ use std::ops::Range;
 
 use lopdf::{content::Content, Dictionary, Object};
 
-use super::{geometry::Affine, Failure};
+use super::{
+    clipping::{ImageClip, Tracker},
+    geometry::Affine,
+    Failure,
+};
 use crate::{options::BudgetMeter, EditOptions};
 
 pub(super) struct Invocation {
     pub span: Range<usize>,
     pub name: Option<Vec<u8>>,
     pub ctm: Affine,
+    pub clip: ImageClip,
 }
 
 pub(super) struct Parsed {
@@ -284,6 +289,7 @@ pub(super) fn parse(
     let mut invocations = Vec::new();
     let mut ctm = Affine::IDENTITY;
     let mut stack = Vec::new();
+    let mut clips = Tracker::default();
     let mut count = 0usize;
     loop {
         i = skip(data, i);
@@ -334,7 +340,9 @@ pub(super) fn parse(
                         span: start..i,
                         name: None,
                         ctm,
+                        clip: ImageClip::Unclipped,
                     });
+                    clips.image();
                     break;
                 }
                 if !operand {
@@ -363,8 +371,10 @@ pub(super) fn parse(
                 }
                 if op == b"q" {
                     stack.push(ctm);
+                    clips.begin(end, ctm);
                 } else {
                     ctm = stack.pop().ok_or(Failure::Content)?;
+                    clips.end()?;
                 }
             }
             b"cm" => {
@@ -392,8 +402,24 @@ pub(super) fn parse(
                     span: span_start..end,
                     name: Some(name),
                     ctm,
+                    clip: ImageClip::Unclipped,
                 });
+                clips.image();
             }
+            b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re" => {
+                let values = operands
+                    .iter()
+                    .map(|r| number(&data[r.clone()]).ok_or(Failure::Content))
+                    .collect::<Result<Vec<_>, _>>()?;
+                clips.path(op, &values)?;
+            }
+            b"W" | b"W*" => clips.clip(),
+            b"n" => clips.end_path(ctm)?,
+            b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" => {
+                clips.paint();
+                clips.end_path(ctm)?;
+            }
+            b"sh" | b"Tj" | b"TJ" | b"'" | b"\"" => clips.paint(),
             b"ID" | b"EI" => return Err(Failure::Content),
             _ => {}
         }
@@ -401,6 +427,10 @@ pub(super) fn parse(
     }
     if !operands.is_empty() || !stack.is_empty() {
         return Err(Failure::Content);
+    }
+    clips.finish();
+    for (index, invocation) in invocations.iter_mut().enumerate() {
+        invocation.clip = clips.resolve(index, invocation.ctm.bounds());
     }
     Ok(Parsed { invocations })
 }

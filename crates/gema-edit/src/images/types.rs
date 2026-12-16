@@ -19,6 +19,18 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub(super) fn intersection(self, other: Self) -> Option<Self> {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let rect = Self {
+            x,
+            y,
+            width: (self.x + self.width).min(other.x + other.width) - x,
+            height: (self.y + self.height).min(other.y + other.height) - y,
+        };
+        rect.valid().then_some(rect)
+    }
+
     pub(super) fn valid(self) -> bool {
         [
             self.x,
@@ -57,7 +69,9 @@ pub struct PageImage {
     pub index: u32,
     /// Nombre de recurso sin `/`; `None` para imágenes inline.
     pub name: Option<String>,
-    /// Caja del cuadrado unidad transformado por la CTM vigente.
+    /// Caja de la imagen, intersectada con las cajas de sus clips activos.
+    /// Sólo se listan clips que pueden moverse junto con la imagen sin
+    /// afectar a otros operadores de pintura; las curvas usan su bounding box.
     pub rect: Rect,
     /// Si procede de `BI … ID … EI`.
     pub inline: bool,
@@ -97,6 +111,9 @@ pub enum ImageEditStatus {
     SkippedEncrypted,
     /// Contenido ilegible o ambiguo.
     SkippedContent,
+    /// Clip activo sin un grupo exclusivo que pueda transformarse completo,
+    /// o imagen completamente fuera de la caja de sus clips.
+    SkippedClipped,
 }
 
 impl ImageEditStatus {
@@ -110,6 +127,7 @@ impl ImageEditStatus {
             Self::SkippedInvalidRect => "skipped_invalid_rect",
             Self::SkippedEncrypted => "skipped_encrypted",
             Self::SkippedContent => "skipped_content",
+            Self::SkippedClipped => "skipped_clipped",
         }
     }
 }

@@ -3,6 +3,22 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.14.2 — 2026-12-16
+
+### Fixed
+
+- `gema-edit`: images cropped by explicit clipping paths now report the
+  intersection of the image and clip bounding boxes. Moving or resizing a
+  cropped image transforms its outermost exclusive `q … Q` group, keeping the
+  clip and image together, including under non-identity CTMs. Selection checks
+  use the visible box; deletion still removes only the image invocation and
+  its unused object.
+- Images with empty visible boxes or clips shared with text or other painting
+  operations are omitted from `list_images`, preserving original invocation
+  indices. Editing them reports `skipped_clipped`. Clip bounds approximate
+  non-rectangular paths; clips without an exclusive enclosing graphics-state
+  group cannot be moved independently. Images without clips behave as before.
+
 ## 0.14.1 — 2026-12-16
 
 ### Fixed
