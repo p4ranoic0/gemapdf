@@ -230,10 +230,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: dtolnay/rust-toolchain@1.97.1
+      # Binario en vez de cargo-deny-action: su imagen Docker dejó de bajar de Docker Hub (401/429).
+      - uses: taiki-e/install-action@v2
         with:
-          rust-version: "1.97.1"
-          command: check advisories bans licenses sources
+          tool: cargo-deny
+          fallback: none
+      - run: cargo deny check advisories bans licenses sources
   visual-tools:
     runs-on: ubuntu-latest
     steps:
