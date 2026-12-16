@@ -2,10 +2,10 @@
 //!
 //! `lopdf::Stream::decompressed_content` descomprime sin tope y
 //! `Document::get_page_content` devuelve bytes crudos en silencio cuando la
-//! descompresión falla. Acá se lee el stream crudo, se acepta **sólo**
-//! `FlateDecode` sin predictor (o sin filtro) y se infla por bloques,
-//! rechazando antes de reservar un byte por encima del límite. Cualquier otro
-//! filtro es `UnsupportedFilter`: no se reimplementa, se informa.
+//! descompresión falla. Acá se lee el stream crudo y se acepta ASCII85 o
+//! ASCIIHex, solos o antes de `FlateDecode` sin predictor, además de Flate
+//! solo y sin filtro. Cada etapa respeta el mismo límite de salida.
+//! Cualquier otra cadena es `UnsupportedFilter`.
 //!
 //! Compatibilidad con `lopdf::decompress_zlib`: si zlib falla, se reintenta
 //! deflate crudo sobre `raw[2..]` (checksum Adler32 roto, cabecera rota), con
@@ -93,6 +93,89 @@ pub(crate) fn inflate_bounded(raw: &[u8], max: usize) -> Result<Vec<u8>, StreamR
     }
 }
 
+fn pdf_whitespace(byte: u8) -> bool {
+    matches!(byte, 0 | 9 | 10 | 12 | 13 | 32)
+}
+
+fn append_bounded(out: &mut Vec<u8>, bytes: &[u8], max: usize) -> Result<(), StreamReadError> {
+    if out.len().checked_add(bytes.len()).is_none_or(|n| n > max) {
+        return Err(StreamReadError::TooLarge);
+    }
+    out.extend_from_slice(bytes);
+    Ok(())
+}
+
+/// ASCII85 de PDF (sin el prefijo PostScript `<~`). EOF también cierra la
+/// última tupla; tras `~>` no se consumen más bytes.
+fn ascii85_bounded(raw: &[u8], max: usize) -> Result<Vec<u8>, StreamReadError> {
+    let mut out = Vec::new();
+    let mut value = 0u32;
+    let mut count = 0;
+    let mut input = raw.iter().copied();
+    while let Some(byte) = input.next() {
+        match byte {
+            b if pdf_whitespace(b) => continue,
+            b'~' => {
+                if input.next() != Some(b'>') {
+                    return Err(StreamReadError::Corrupt);
+                }
+                break;
+            }
+            b'z' if count == 0 => append_bounded(&mut out, &[0; 4], max)?,
+            b'!'..=b'u' => {
+                value = value
+                    .checked_mul(85)
+                    .and_then(|v| v.checked_add(u32::from(byte - b'!')))
+                    .ok_or(StreamReadError::Corrupt)?;
+                count += 1;
+                if count == 5 {
+                    append_bounded(&mut out, &value.to_be_bytes(), max)?;
+                    value = 0;
+                    count = 0;
+                }
+            }
+            _ => return Err(StreamReadError::Corrupt),
+        }
+    }
+    if count == 1 {
+        return Err(StreamReadError::Corrupt);
+    }
+    if count > 1 {
+        for _ in count..5 {
+            value = value
+                .checked_mul(85)
+                .and_then(|v| v.checked_add(84))
+                .ok_or(StreamReadError::Corrupt)?;
+        }
+        append_bounded(&mut out, &value.to_be_bytes()[..count - 1], max)?;
+    }
+    Ok(out)
+}
+
+fn asciihex_bounded(raw: &[u8], max: usize) -> Result<Vec<u8>, StreamReadError> {
+    let mut out = Vec::new();
+    let mut high = None;
+    for &byte in raw {
+        let nibble = match byte {
+            b if pdf_whitespace(b) => continue,
+            b'>' => break,
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            b'A'..=b'F' => byte - b'A' + 10,
+            _ => return Err(StreamReadError::Corrupt),
+        };
+        if let Some(h) = high.take() {
+            append_bounded(&mut out, &[h << 4 | nibble], max)?;
+        } else {
+            high = Some(nibble);
+        }
+    }
+    if let Some(h) = high {
+        append_bounded(&mut out, &[h << 4], max)?;
+    }
+    Ok(out)
+}
+
 fn filter_names(
     doc: &Document,
     dict: &Dictionary,
@@ -123,41 +206,46 @@ fn filter_names(
     }
 }
 
-/// `true` si `/DecodeParms` declara un predictor (o no se puede saber).
+/// `true` si la etapa de Flate declara un predictor (o no se puede saber).
 fn has_predictor(
     doc: &Document,
     dict: &Dictionary,
+    stage: usize,
     meter: &mut BudgetMeter,
 ) -> Result<bool, StreamReadError> {
-    let parms = match dict.get(b"DecodeParms") {
-        Err(_) => return Ok(false),
-        Ok(Object::Dictionary(d)) => d.clone(),
-        Ok(Object::Array(items)) => match items.first() {
-            Some(Object::Dictionary(d)) => d.clone(),
-            Some(Object::Null) | None => return Ok(false),
-            Some(Object::Reference(id)) => {
+    fn resolve<'a>(
+        doc: &'a Document,
+        object: &'a Object,
+        meter: &mut BudgetMeter,
+    ) -> Result<&'a Object, StreamReadError> {
+        match object {
+            Object::Reference(id) => {
                 meter.touch_object().map_err(StreamReadError::Budget)?;
-                match doc.get_object(*id).map_err(|_| StreamReadError::Corrupt)? {
-                    Object::Dictionary(d) => d.clone(),
-                    _ => return Ok(true),
-                }
+                doc.get_object(*id).map_err(|_| StreamReadError::Corrupt)
             }
-            _ => return Ok(true),
-        },
-        Ok(Object::Reference(id)) => {
-            meter.touch_object().map_err(StreamReadError::Budget)?;
-            match doc.get_object(*id).map_err(|_| StreamReadError::Corrupt)? {
-                Object::Dictionary(d) => d.clone(),
-                _ => return Ok(true),
-            }
+            other => Ok(other),
         }
-        Ok(Object::Null) => return Ok(false),
-        Ok(_) => return Ok(true),
+    }
+    let Ok(parms) = dict.get(b"DecodeParms") else {
+        return Ok(false);
     };
-    match parms.get(b"Predictor") {
-        Ok(Object::Integer(p)) => Ok(*p > 1),
-        Ok(_) => Ok(true),
-        Err(_) => Ok(false),
+    let parms = resolve(doc, parms, meter)?;
+    let parms = if let Object::Array(items) = parms {
+        let Some(item) = items.get(stage) else {
+            return Ok(false);
+        };
+        resolve(doc, item, meter)?
+    } else {
+        parms
+    };
+    match parms {
+        Object::Null => Ok(false),
+        Object::Dictionary(d) => match d.get(b"Predictor") {
+            Ok(Object::Integer(p)) => Ok(*p > 1),
+            Ok(_) => Ok(true),
+            Err(_) => Ok(false),
+        },
+        _ => Ok(true),
     }
 }
 
@@ -175,24 +263,45 @@ pub(crate) fn read_stream_bounded(
         Err(_) => return Err(StreamReadError::Missing),
     };
     let filters = filter_names(doc, &stream.dict, meter)?;
-    match filters.as_slice() {
-        [] => {
-            if stream.content.len() > max {
-                Err(StreamReadError::TooLarge)
-            } else {
-                Ok(stream.content.clone())
-            }
-        }
-        [only] if only == "FlateDecode" => {
-            if has_predictor(doc, &stream.dict, meter)? {
-                return Err(StreamReadError::UnsupportedFilter(
-                    "FlateDecode+Predictor".into(),
-                ));
-            }
-            inflate_bounded(&stream.content, max)
-        }
-        other => Err(StreamReadError::UnsupportedFilter(other.join(","))),
+    // Valida toda la cadena antes de decodificar o reservar salida.
+    let is_ascii = |name: &str| matches!(name, "ASCII85Decode" | "A85" | "ASCIIHexDecode" | "AHx");
+    let is_flate = |name: &str| matches!(name, "FlateDecode" | "Fl");
+    let supported = match filters.as_slice() {
+        [] => true,
+        [only] => is_ascii(only) || is_flate(only),
+        [first, last] => is_ascii(first) && is_flate(last),
+        _ => false,
+    };
+    if !supported {
+        return Err(StreamReadError::UnsupportedFilter(filters.join(",")));
     }
+    for (stage, filter) in filters.iter().enumerate() {
+        if is_flate(filter) && has_predictor(doc, &stream.dict, stage, meter)? {
+            return Err(StreamReadError::UnsupportedFilter(
+                "FlateDecode+Predictor".into(),
+            ));
+        }
+    }
+    if filters.is_empty() {
+        if stream.content.len() > max {
+            return Err(StreamReadError::TooLarge);
+        }
+        return Ok(stream.content.clone());
+    }
+    let mut decoded = Vec::new();
+    for (stage, filter) in filters.iter().enumerate() {
+        let raw = if stage == 0 {
+            &stream.content
+        } else {
+            &decoded
+        };
+        decoded = match filter.as_str() {
+            "ASCII85Decode" | "A85" => ascii85_bounded(raw, max)?,
+            "ASCIIHexDecode" | "AHx" => asciihex_bounded(raw, max)?,
+            _ => inflate_bounded(raw, max)?,
+        };
+    }
+    Ok(decoded)
 }
 
 /// Concatena los content streams de la página, separados por `\n` como manda
@@ -255,6 +364,70 @@ mod tests {
 
     fn meter() -> BudgetMeter {
         BudgetMeter::new(&ObjectBudget::default())
+    }
+
+    #[test]
+    fn ascii85_known_vector_zero_partial_and_end_marker() {
+        assert_eq!(ascii85_bounded(b"9jqo^", 4).unwrap(), b"Man ");
+        assert_eq!(ascii85_bounded(b"9jqo^~>ignored", 4).unwrap(), b"Man ");
+        assert_eq!(ascii85_bounded(b"z~>", 4).unwrap(), [0; 4]);
+        assert_eq!(ascii85_bounded(b"9`~>", 1).unwrap(), b"M");
+        assert_eq!(ascii85_bounded(b"9jn~>", 2).unwrap(), b"Ma");
+        assert_eq!(ascii85_bounded(b"9jqo~>", 3).unwrap(), b"Man");
+        assert_eq!(
+            ascii85_bounded(b"\0\t9j\nq\x0co\r^ ~>", 4).unwrap(),
+            b"Man "
+        );
+        assert_eq!(ascii85_bounded(b"~>", 0).unwrap(), b"");
+    }
+
+    #[test]
+    fn ascii85_invalid_input_is_corrupt() {
+        for raw in [
+            b"v~>".as_slice(),
+            b"!z~>",
+            b"!~>",
+            b"uuuuu~>",
+            b"uuuu~>",
+            b"9jqo^~",
+            b"9jqo^~x",
+            b"\x0b",
+        ] {
+            assert_eq!(
+                ascii85_bounded(raw, 100),
+                Err(StreamReadError::Corrupt),
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ascii_decoders_stop_at_the_limit() {
+        for raw in [b"9jqo^~>".as_slice(), b"z~>"] {
+            assert_eq!(ascii85_bounded(raw, 3), Err(StreamReadError::TooLarge));
+        }
+        assert_eq!(ascii85_bounded(b"9`~>", 0), Err(StreamReadError::TooLarge));
+        assert_eq!(ascii85_bounded(b"zz~>", 4), Err(StreamReadError::TooLarge));
+        assert_eq!(
+            asciihex_bounded(b"abcd>", 1),
+            Err(StreamReadError::TooLarge)
+        );
+        assert_eq!(asciihex_bounded(b"a>", 0), Err(StreamReadError::TooLarge));
+    }
+
+    #[test]
+    fn asciihex_basic_odd_whitespace_and_end_marker() {
+        assert_eq!(asciihex_bounded(b"4d616e20>", 4).unwrap(), b"Man ");
+        assert_eq!(asciihex_bounded(b"aBc>", 2).unwrap(), [0xab, 0xc0]);
+        assert_eq!(
+            asciihex_bounded(b"\0\t4d 61\n6E\r2\x0c0>ignored", 4).unwrap(),
+            b"Man "
+        );
+        assert_eq!(asciihex_bounded(b"4d", 1).unwrap(), b"M");
+        assert_eq!(asciihex_bounded(b">", 0).unwrap(), b"");
+        for raw in [b"0g>".as_slice(), b"<4d>", b"\x0b"] {
+            assert_eq!(asciihex_bounded(raw, 10), Err(StreamReadError::Corrupt));
+        }
     }
 
     #[test]
@@ -368,6 +541,121 @@ mod tests {
     }
 
     #[test]
+    fn ascii_filters_and_aliases_work_alone_and_before_flate() {
+        // Vectores independientes producidos con Python base64/zlib.
+        for (name, plain, packed) in [
+            (
+                "ASCII85Decode",
+                b"6<#'r;u~>".as_slice(),
+                b"Garg^;/csF!!D$X:]~>".as_slice(),
+            ),
+            ("A85", b"6<#'r;u~>", b"Garg^;/csF!!D$X:]~>"),
+            (
+                "ASCIIHexDecode",
+                b"4254204554>",
+                b"789c730a51700d010003dd0150>",
+            ),
+            ("AHx", b"4254204554>", b"789c730a51700d010003dd0150>"),
+        ] {
+            for filter in [
+                Object::Name(name.as_bytes().to_vec()),
+                Object::Array(vec![Object::Name(name.as_bytes().to_vec())]),
+            ] {
+                let (doc, id) = doc_with_stream(dictionary! { "Filter" => filter }, plain.to_vec());
+                assert_eq!(
+                    read_stream_bounded(&doc, id, 100, &mut meter()).unwrap(),
+                    b"BT ET",
+                    "{name}"
+                );
+            }
+            for flate in ["FlateDecode", "Fl"] {
+                for parms in [
+                    Object::Null,
+                    Object::Array(vec![Object::Null, dictionary! { "Predictor" => 1 }.into()]),
+                ] {
+                    let dict = dictionary! {
+                        "Filter" => vec![Object::Name(name.as_bytes().to_vec()), Object::Name(flate.as_bytes().to_vec())],
+                        "DecodeParms" => parms
+                    };
+                    let (doc, id) = doc_with_stream(dict, packed.to_vec());
+                    assert_eq!(
+                        read_stream_bounded(&doc, id, 100, &mut meter()).unwrap(),
+                        b"BT ET"
+                    );
+                    // La etapa ASCII ya supera este techo, aunque el texto final cabría.
+                    assert_eq!(
+                        read_stream_bounded(&doc, id, 5, &mut meter()),
+                        Err(StreamReadError::TooLarge)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn chained_decoding_bounds_flate_output_and_charges_the_page_budget() {
+        let raw = b"BT ET ".repeat(100);
+        let packed = deflate(&raw);
+        let encoded: String = packed.iter().map(|byte| format!("{byte:02x}")).collect();
+        let (doc, id) = doc_with_stream(
+            dictionary! {
+                "Filter" => vec![Object::Name(b"AHx".to_vec()), Object::Name(b"FlateDecode".to_vec())]
+            },
+            encoded.into_bytes(),
+        );
+        assert!(packed.len() < raw.len() - 1);
+        assert_eq!(
+            read_stream_bounded(&doc, id, raw.len() - 1, &mut meter()),
+            Err(StreamReadError::TooLarge)
+        );
+        let mut doc = doc;
+        let page = doc.add_object(dictionary! { "Contents" => id });
+        let opts = EditOptions::default();
+        let mut meter = BudgetMeter::new(&ObjectBudget {
+            max_total_decompressed_bytes: raw.len() * 2 - 1,
+            ..ObjectBudget::default()
+        });
+        assert_eq!(
+            read_page_content_bounded(&doc, page, &opts, &mut meter).unwrap(),
+            raw
+        );
+        assert_eq!(meter.remaining_bytes(), raw.len() - 1);
+        assert_eq!(
+            read_page_content_bounded(&doc, page, &opts, &mut meter),
+            Err(StreamReadError::Budget(LimitKind::TotalDecompressedBytes))
+        );
+    }
+
+    #[test]
+    fn chained_flate_predictor_is_checked_at_its_own_stage() {
+        for indirect in [false, true] {
+            let mut doc = Document::with_version("1.5");
+            let predictor = dictionary! { "Predictor" => 12 };
+            let predictor = if indirect {
+                Object::Reference(doc.add_object(predictor))
+            } else {
+                predictor.into()
+            };
+            let parms = Object::Array(vec![Object::Null, predictor]);
+            let parms = if indirect {
+                Object::Reference(doc.add_object(parms))
+            } else {
+                parms
+            };
+            let id = doc.add_object(Stream::new(dictionary! {
+                "Filter" => vec![Object::Name(b"A85".to_vec()), Object::Name(b"FlateDecode".to_vec())],
+                "DecodeParms" => parms
+            }, b"Garg^;/csF!!D$X:]~>".to_vec()));
+            assert_eq!(
+                read_stream_bounded(&doc, id, 100, &mut meter()),
+                Err(StreamReadError::UnsupportedFilter(
+                    "FlateDecode+Predictor".into()
+                ))
+            );
+        }
+    }
+
+    #[test]
     fn raw_stream_is_read_and_bounded() {
         let (doc, id) = doc_with_stream(dictionary! {}, b"BT ET".to_vec());
         assert_eq!(
@@ -388,12 +676,12 @@ mod tests {
             StreamReadError::UnsupportedFilter("LZWDecode".into())
         );
         let chained = dictionary! {
-            "Filter" => vec![Object::Name(b"ASCII85Decode".to_vec()), Object::Name(b"FlateDecode".to_vec())]
+            "Filter" => vec![Object::Name(b"FlateDecode".to_vec()), Object::Name(b"ASCII85Decode".to_vec())]
         };
         let (doc, id) = doc_with_stream(chained, vec![0, 1, 2]);
         assert_eq!(
             read_stream_bounded(&doc, id, 1 << 20, &mut meter()).unwrap_err(),
-            StreamReadError::UnsupportedFilter("ASCII85Decode,FlateDecode".into())
+            StreamReadError::UnsupportedFilter("FlateDecode,ASCII85Decode".into())
         );
     }
 

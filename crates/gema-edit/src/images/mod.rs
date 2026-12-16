@@ -80,9 +80,11 @@ fn page_images(
 /// `rect` usa el mismo espacio que `TextRegion`: coordenadas de usuario sin
 /// `/Rotate`, sin normalizar MediaBox/CropBox ni aplicar `/UserUnit`. Los
 /// índices cuentan invocaciones (incluidas inline), no recursos únicos.
-/// No recorre Form XObjects. Un contenido ilegible o una imagen inline cuyo
-/// final no pueda determinarse sin ambigüedad aborta con `EditError::Parse`;
-/// nunca devuelve una lista parcial. Los límites de lectura usan `opts`.
+/// No recorre Form XObjects. Si el contenido de una página no se puede leer
+/// o parsear sin ambigüedad, se omite toda esa página y se continúa con las
+/// demás. El vector no incluye avisos sobre páginas omitidas; los números de
+/// página conservan su valor original. Los límites de lectura usan `opts` y
+/// su agotamiento sigue devolviendo `EditError::LimitExceeded`.
 /// Inline admite datos crudos Gray/RGB/CMYK o máscara, y filtros únicos
 /// Flate, ASCIIHex, ASCII85 y DCT. Otros filtros o espacios de color inline
 /// cuya longitud no se pueda medir se rechazan como contenido no soportado.
@@ -94,12 +96,14 @@ pub fn list_images(input: &[u8], opts: &EditOptions) -> Result<Vec<PageImage>, E
     let mut meter = BudgetMeter::new(&opts.budget);
     let mut out = Vec::new();
     for (number, id) in doc.get_pages() {
-        let raw = content::read(&doc, id, opts, &mut meter).map_err(error)?;
-        for (index, image) in page_images(&doc, id, &raw, opts, &mut meter)
-            .map_err(error)?
-            .into_iter()
-            .enumerate()
-        {
+        let images = content::read(&doc, id, opts, &mut meter)
+            .and_then(|raw| page_images(&doc, id, &raw, opts, &mut meter));
+        let images = match images {
+            Ok(images) => images,
+            Err(Failure::Content) => continue,
+            Err(failure) => return Err(error(failure)),
+        };
+        for (index, image) in images.into_iter().enumerate() {
             let invocation = image.invocation;
             out.push(PageImage {
                 page: number - 1,

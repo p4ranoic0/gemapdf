@@ -152,6 +152,100 @@ fn list_axis_aligned_image_rect() {
     assert!(!list[0].inline);
     rect_eq(list[0].rect, OLD);
 }
+
+#[test]
+fn ascii85_flate_content_lists_and_moves_image() {
+    let mut fixture = Fixture::new(DRAW);
+    let id = fixture.doc.get_page_contents(fixture.ids[0])[0];
+    // Python: base64.a85encode(zlib.compress(DRAW)) + b"~>".
+    fixture.doc.objects.insert(id, Stream::new(dictionary! {
+        "Filter" => vec![Object::Name(b"ASCII85Decode".to_vec()), Object::Name(b"FlateDecode".to_vec())],
+        "DecodeParms" => vec![Object::Null, Object::Null]
+    }, br#"Gap9`0JkI[!'sNc+B-+t5Tr-h6/OKM5f"aR+V4W`hZgF~>"#.to_vec()).into());
+    let input = fixture.bytes();
+    let list = list_images(&input, &opts()).unwrap();
+    assert_eq!(list.len(), 1);
+    rect_eq(list[0].rect, OLD);
+    let result = single(&input, OLD, Some(TARGET));
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        TARGET,
+    );
+    let decoded = lopdf::content::Content::decode(&content(&result.output, 1)).unwrap();
+    assert_eq!(
+        decoded
+            .operations
+            .iter()
+            .filter(|op| op.operator == "Do")
+            .count(),
+        1
+    );
+    let output = Document::load_mem(&result.output).unwrap();
+    let stream = output
+        .get_object(output.get_page_contents(output.get_pages()[&1])[0])
+        .unwrap()
+        .as_stream()
+        .unwrap();
+    assert!(!stream.dict.has(b"Filter"));
+    assert!(!stream.dict.has(b"DecodeParms"));
+}
+
+#[test]
+fn unreadable_page_does_not_hide_other_pages() {
+    for malformed in [false, true] {
+        let mut fixture = Fixture::new(DRAW);
+        fixture.page(DRAW);
+        let id = fixture.doc.get_page_contents(fixture.ids[0])[0];
+        let stream = fixture
+            .doc
+            .get_object_mut(id)
+            .unwrap()
+            .as_stream_mut()
+            .unwrap();
+        if malformed {
+            // Ni siquiera se lista la invocación válida anterior al error.
+            stream.set_content([DRAW, b" (unterminated"].concat());
+        } else {
+            stream.dict.set("Filter", "LZWDecode");
+        }
+        let input = fixture.bytes();
+        let list = list_images(&input, &opts()).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].page, list[0].index), (1, 0));
+        rect_eq(list[0].rect, OLD);
+
+        let mut good_page = request(0, OLD, Some(TARGET));
+        good_page.page = 1;
+        let result = edit_images(
+            &input,
+            &[
+                request(0, OLD, Some(TARGET)),
+                good_page,
+                request(0, OLD, None),
+            ],
+            &opts(),
+        )
+        .unwrap();
+        assert_eq!(
+            result
+                .report
+                .edits
+                .iter()
+                .map(|edit| edit.status)
+                .collect::<Vec<_>>(),
+            vec![
+                Status::SkippedContent,
+                Status::Applied,
+                Status::SkippedContent
+            ]
+        );
+        let list = list_images(&result.output, &opts()).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].page, 1);
+        rect_eq(list[0].rect, TARGET);
+    }
+}
 #[test]
 fn same_xobject_drawn_twice_gets_two_indices() {
     let input = Fixture::new(&[DRAW, b"\n", DRAW].concat()).bytes();
@@ -524,7 +618,7 @@ fn rotated_page_and_nonzero_media_origin_use_raw_user_coordinates() {
     );
 }
 #[test]
-fn malformed_content_is_skipped_and_listing_does_not_return_partial_data() {
+fn malformed_content_is_skipped_without_listing_a_partial_page() {
     for raw in [
         b"q /Im0 Do (unterminated".as_slice(),
         b"/Im0 Do 1 2 cm",
@@ -532,7 +626,7 @@ fn malformed_content_is_skipped_and_listing_does_not_return_partial_data() {
         b"/Im0 Do BI /W 1 ID no-end",
     ] {
         let input = Fixture::new(raw).bytes();
-        assert!(list_images(&input, &opts()).is_err());
+        assert!(list_images(&input, &opts()).unwrap().is_empty());
         let result = single(&input, OLD, None);
         assert_eq!(result.report.edits[0].status, Status::SkippedContent);
         assert_eq!(result.output, input);
@@ -592,7 +686,7 @@ fn budgets_are_enforced() {
         max_content_operations: 1,
         ..opts()
     };
-    assert!(list_images(&input, &tiny).is_err());
+    assert!(list_images(&input, &tiny).unwrap().is_empty());
     assert_eq!(
         edit_images(&input, &[request(0, OLD, None)], &tiny)
             .unwrap()
@@ -674,7 +768,7 @@ fn malformed_contents_array_is_not_silently_ignored() {
         vec![Object::Reference(stream), Object::Integer(7)],
     );
     let input = fixture.bytes();
-    assert!(list_images(&input, &opts()).is_err());
+    assert!(list_images(&input, &opts()).unwrap().is_empty());
     let result = single(&input, OLD, None);
     assert_eq!(result.report.edits[0].status, Status::SkippedContent);
     assert_eq!(result.output, input);

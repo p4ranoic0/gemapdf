@@ -1065,6 +1065,50 @@ mod tests {
     }
 
     #[test]
+    fn ascii85_flate_content_removes_text_and_rewrites_valid_stream() {
+        let input = build(
+            &[b"BT /F1 10 Tf 1 0 0 1 100 700 Tm (AB CD) Tj ET"],
+            None,
+            vec![],
+        );
+        let mut doc = Document::load_mem(&input).unwrap();
+        let page = doc.get_pages()[&1];
+        let id = doc.get_page_contents(page)[0];
+        // Python: base64.a85encode(zlib.compress(original_content)) + b"~>".
+        doc.objects.insert(id, Stream::new(dictionary! {
+            "Filter" => vec![Object::Name(b"ASCII85Decode".to_vec()), Object::Name(b"FlateDecode".to_vec())],
+            "DecodeParms" => vec![Object::Null, Object::Null]
+        }, b"Garg^;:'MC<%p.*#Y@rK<%n;=&C3VX*/Ht&'f6o$'V&Gc'gf2?>XJM==:'*~>".to_vec()).into());
+        let mut input = Vec::new();
+        doc.save_to(&mut input).unwrap();
+        let result = remove_text_glyphs(&input, &[region(0, 99.0, 695.0, 11.0, 17.0)]).unwrap();
+        assert_eq!(result.regions[0].status, RemovalStatus::Removed);
+        assert_eq!(result.regions[0].removed_glyphs, 2);
+        assert_eq!(
+            glyphs(&result.output, 0)
+                .iter()
+                .map(|g| g.code)
+                .collect::<Vec<_>>(),
+            vec![32, 67, 68]
+        );
+        let doc = Document::load_mem(&result.output).unwrap();
+        let page = doc.get_pages()[&1];
+        let raw = doc.get_page_content(page).unwrap();
+        assert!(!lopdf::content::Content::decode(&raw)
+            .unwrap()
+            .operations
+            .is_empty());
+        for id in doc.get_page_contents(page) {
+            let stream = doc.get_object(id).unwrap().as_stream().unwrap();
+            assert!(!stream.dict.has(b"DecodeParms"));
+            if let Ok(filter) = stream.dict.get(b"Filter") {
+                assert_eq!(filter.as_name().unwrap(), b"FlateDecode");
+            }
+        }
+        assert!(!contains(&every_stream(&result.output), b"AB"));
+    }
+
+    #[test]
     fn quote_operators_are_rewritten_without_moving_what_follows() {
         let input = build(
             &[b"BT /F1 10 Tf 12 TL 1 0 0 1 100 700 Tm (XX) Tj (AB) ' 1 2 (CD) \" (EF) Tj ET"],

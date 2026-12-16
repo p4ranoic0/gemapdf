@@ -3,6 +3,20 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.14.1 — 2026-12-16
+
+### Fixed
+
+- `gema-edit`: read ASCII85 and ASCIIHex content streams, including their short
+  aliases and chains followed by Flate without a predictor, with bounded
+  decoding at every stage. Text removal, replacement and image editing now
+  work on these pages, including PDFs produced by ReportLab. Rewritten streams
+  use Flate alone or no filter.
+- `list_images` skips whole pages with unreadable or ambiguous content and
+  continues listing other pages with their original page numbers. The return
+  type has no field for skipped-page warnings; budget limits still return an
+  error. `edit_images` reports `skipped_content` only for edits on those pages.
+
 ## 0.14.0 — 2026-12-16
 
 ### Added
