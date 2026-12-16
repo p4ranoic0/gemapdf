@@ -55,6 +55,31 @@ export function compress(input: Uint8Array, profile: string): Uint8Array;
 export function compress_with_report(input: Uint8Array, profile: string, options: any, on_phase?: Function | null): any;
 
 /**
+ * Mueve, redimensiona o borra imágenes existentes sin recomprimirlas.
+ *
+ * `edits`: array de `{ page, index, expected: rect, target: rect | null }`.
+ * `null` borra. Los índices se refieren al PDF de entrada y `expected` debe
+ * coincidir en cada borde dentro de 0,5 pt. Devuelve `{ output: Uint8Array,
+ * report: { schema_version, modified, edits, signature } }`. Cada edición
+ * informa `status` y `bytes_removed`; este último es falso si los bytes
+ * siguen usados o no pudo comprobarse su eliminación. Los estados son
+ * `applied`, `skipped_stale_selection`, `skipped_not_found`,
+ * `skipped_singular_matrix`, `skipped_invalid_rect`, `skipped_encrypted` y
+ * `skipped_content`. Editar puede invalidar una firma digital.
+ */
+export function edit_images(input: Uint8Array, edits: any): any;
+
+/**
+ * Enumera imágenes del contenido directo: `{ page, index, name, rect, inline }`.
+ *
+ * `rect: { x, y, width, height }` usa coordenadas PDF de usuario, como
+ * `TextRegion`: sin aplicar `/Rotate`, `/UserUnit` ni desplazar el MediaBox.
+ * Cuenta invocaciones, incluidas inline; no entra en Form XObjects.
+ * Lanza si no se puede leer completamente el contenido o está cifrado.
+ */
+export function list_images(input: Uint8Array): any;
+
+/**
  * Borra de verdad el texto que cae dentro de unas regiones.
  *
  * - `regions`: array de `{ id: string, page: number (base 0), x, y, width,
@@ -93,6 +118,8 @@ export interface InitOutput {
     readonly arrange_pages: (a: number, b: number, c: any) => [number, number, number];
     readonly compress: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly compress_with_report: (a: number, b: number, c: number, d: number, e: any, f: number) => [number, number, number];
+    readonly edit_images: (a: number, b: number, c: any) => [number, number, number];
+    readonly list_images: (a: number, b: number) => [number, number, number];
     readonly remove_text_glyphs: (a: number, b: number, c: any) => [number, number, number];
     readonly replace_text_glyphs: (a: number, b: number, c: any) => [number, number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;

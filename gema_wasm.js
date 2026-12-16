@@ -105,6 +105,52 @@ export function compress_with_report(input, profile, options, on_phase) {
 }
 
 /**
+ * Mueve, redimensiona o borra imágenes existentes sin recomprimirlas.
+ *
+ * `edits`: array de `{ page, index, expected: rect, target: rect | null }`.
+ * `null` borra. Los índices se refieren al PDF de entrada y `expected` debe
+ * coincidir en cada borde dentro de 0,5 pt. Devuelve `{ output: Uint8Array,
+ * report: { schema_version, modified, edits, signature } }`. Cada edición
+ * informa `status` y `bytes_removed`; este último es falso si los bytes
+ * siguen usados o no pudo comprobarse su eliminación. Los estados son
+ * `applied`, `skipped_stale_selection`, `skipped_not_found`,
+ * `skipped_singular_matrix`, `skipped_invalid_rect`, `skipped_encrypted` y
+ * `skipped_content`. Editar puede invalidar una firma digital.
+ * @param {Uint8Array} input
+ * @param {any} edits
+ * @returns {any}
+ */
+export function edit_images(input, edits) {
+    const ptr0 = passArray8ToWasm0(input, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.edit_images(ptr0, len0, edits);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Enumera imágenes del contenido directo: `{ page, index, name, rect, inline }`.
+ *
+ * `rect: { x, y, width, height }` usa coordenadas PDF de usuario, como
+ * `TextRegion`: sin aplicar `/Rotate`, `/UserUnit` ni desplazar el MediaBox.
+ * Cuenta invocaciones, incluidas inline; no entra en Form XObjects.
+ * Lanza si no se puede leer completamente el contenido o está cifrado.
+ * @param {Uint8Array} input
+ * @returns {any}
+ */
+export function list_images(input) {
+    const ptr0 = passArray8ToWasm0(input, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.list_images(ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * Borra de verdad el texto que cae dentro de unas regiones.
  *
  * - `regions`: array de `{ id: string, page: number (base 0), x, y, width,
