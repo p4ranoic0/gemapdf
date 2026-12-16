@@ -92,10 +92,14 @@
 #             techo subido por decisión de HG (2026-12-16): los PDFs de ReportLab ([/A85 /Fl]) no
 #             se podían editar ni listar sus imágenes. Medido en macOS desde un worktree.
 #
+#   0.14.2    imágenes recortadas por clip se mueven con su recorte            1842129  +10798  721729 +3510
+#             techo subido por decisión de HG (2026-12-16): fotos «cover» (Word, ReportLab, HTML→PDF)
+#             quedaban cortadas al moverlas. Medido en macOS desde un worktree.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1831331}"
+CEILING="${1:-1842129}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1
