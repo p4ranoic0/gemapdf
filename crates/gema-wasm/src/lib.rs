@@ -178,6 +178,49 @@ pub fn replace_text_glyphs(input: &[u8], replacements: JsValue) -> Result<JsValu
     Ok(out.into())
 }
 
+/// Enumera imágenes del contenido directo: `{ page, index, name, rect, inline }`.
+///
+/// `rect: { x, y, width, height }` usa coordenadas PDF de usuario, como
+/// `TextRegion`: sin aplicar `/Rotate`, `/UserUnit` ni desplazar el MediaBox.
+/// Cuenta invocaciones, incluidas inline; no entra en Form XObjects.
+/// Lanza si no se puede leer completamente el contenido o está cifrado.
+#[wasm_bindgen]
+pub fn list_images(input: &[u8]) -> Result<JsValue, JsError> {
+    let images = gema_edit::list_images(input, &gema_edit::EditOptions::default())
+        .map_err(|e| JsError::new(&e.to_string()))?;
+    to_js_object(&images)
+}
+
+/// Mueve, redimensiona o borra imágenes existentes sin recomprimirlas.
+///
+/// `edits`: array de `{ page, index, expected: rect, target: rect | null }`.
+/// `null` borra. Los índices se refieren al PDF de entrada y `expected` debe
+/// coincidir en cada borde dentro de 0,5 pt. Devuelve `{ output: Uint8Array,
+/// report: { schema_version, modified, edits, signature } }`. Cada edición
+/// informa `status` y `bytes_removed`; este último es falso si los bytes
+/// siguen usados o no pudo comprobarse su eliminación. Los estados son
+/// `applied`, `skipped_stale_selection`, `skipped_not_found`,
+/// `skipped_singular_matrix`, `skipped_invalid_rect`, `skipped_encrypted` y
+/// `skipped_content`. Editar puede invalidar una firma digital.
+#[wasm_bindgen]
+pub fn edit_images(input: &[u8], edits: JsValue) -> Result<JsValue, JsError> {
+    let edits: Vec<gema_edit::ImageEdit> = serde_wasm_bindgen::from_value(edits)
+        .map_err(|e| JsError::new(&format!("ediciones de imágenes inválidas: {e}")))?;
+    let result = gema_edit::edit_images(input, &edits, &gema_edit::EditOptions::default())
+        .map_err(|e| JsError::new(&e.to_string()))?;
+    let report = to_js_object(&result.report)?;
+    let out = js_sys::Object::new();
+    js_sys::Reflect::set(
+        &out,
+        &JsValue::from_str("output"),
+        &js_sys::Uint8Array::from(&result.output[..]),
+    )
+    .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+    js_sys::Reflect::set(&out, &JsValue::from_str("report"), &report)
+        .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+    Ok(out.into())
+}
+
 /// Selecciona, ordena y rota páginas de un documento sin rehacerlo.
 ///
 /// `plan`: array de `{ source, rotate? }`: `source` es el índice 0-based de la
@@ -553,5 +596,86 @@ mod tests {
         );
         assert_eq!(phase_progress(Phase::Analyzing), None);
         assert_eq!(phase_progress(Phase::Done), None);
+    }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod image_binding_tests {
+    use super::*;
+    use lopdf::{dictionary, Document, Object, Stream};
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn image_bindings_list_move_and_delete() {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let stream = doc.add_object(Stream::new(
+            dictionary! {},
+            b"q 100 0 0 50 10 20 cm BI /W 1 /H 1 /BPC 8 /CS /G ID x EI Q".to_vec(),
+        ));
+        let page = doc.add_object(dictionary! {
+            "Type"=>"Page", "Parent"=>pages, "Contents"=>stream,
+            "MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()]
+        });
+        doc.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! {
+                "Type"=>"Pages", "Kids"=>vec![Object::Reference(page)], "Count"=>1
+            }),
+        );
+        let root = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages});
+        doc.trailer.set("Root", root);
+        let mut input = Vec::new();
+        doc.save_to(&mut input).unwrap();
+        let listed = list_images(&input).unwrap();
+        assert!(js_sys::Array::is_array(&listed));
+        let images: Vec<gema_edit::PageImage> = serde_wasm_bindgen::from_value(listed).unwrap();
+        assert_eq!(images.len(), 1);
+        let target = gema_edit::Rect {
+            x: 50.,
+            y: 60.,
+            width: 200.,
+            height: 75.,
+        };
+        let edits = vec![gema_edit::ImageEdit {
+            page: 0,
+            index: 0,
+            expected: images[0].rect,
+            target: Some(target),
+        }];
+        let moved = edit_images(&input, to_js_object(&edits).unwrap()).unwrap();
+        let bytes = js_sys::Reflect::get(&moved, &"output".into()).unwrap();
+        assert!(bytes.is_instance_of::<js_sys::Uint8Array>());
+        let bytes = js_sys::Uint8Array::new(&bytes).to_vec();
+        let listed = list_images(&bytes).unwrap();
+        let images: Vec<gema_edit::PageImage> = serde_wasm_bindgen::from_value(listed).unwrap();
+        assert_eq!(images[0].rect, target);
+        let edits = vec![gema_edit::ImageEdit {
+            page: 0,
+            index: 0,
+            expected: target,
+            target: None,
+        }];
+        let deleted = edit_images(&bytes, to_js_object(&edits).unwrap()).unwrap();
+        let report = js_sys::Reflect::get(&deleted, &"report".into()).unwrap();
+        assert_eq!(
+            js_sys::Reflect::get(&report, &"schema_version".into())
+                .unwrap()
+                .as_f64(),
+            Some(1.)
+        );
+        let edits = js_sys::Reflect::get(&report, &"edits".into()).unwrap();
+        let first = js_sys::Array::from(&edits).get(0);
+        assert_eq!(
+            js_sys::Reflect::get(&first, &"bytes_removed".into())
+                .unwrap()
+                .as_bool(),
+            Some(true)
+        );
+        let bytes = js_sys::Reflect::get(&deleted, &"output".into()).unwrap();
+        assert_eq!(
+            js_sys::Array::from(&list_images(&js_sys::Uint8Array::new(&bytes).to_vec()).unwrap())
+                .length(),
+            0
+        );
     }
 }

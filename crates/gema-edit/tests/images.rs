@@ -1,0 +1,780 @@
+use gema_edit::{
+    edit_images, list_images, EditError, EditOptions, ImageEdit, ImageEditStatus as Status, Rect,
+};
+use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
+
+const DRAW: &[u8] = b"q 100 0 0 50 10 20 cm /Im0 Do Q";
+const OLD: Rect = Rect {
+    x: 10.,
+    y: 20.,
+    width: 100.,
+    height: 50.,
+};
+const TARGET: Rect = Rect {
+    x: 70.,
+    y: 90.,
+    width: 100.,
+    height: 50.,
+};
+const PIXELS: &[u8] = b"private-seal-image-payload-0123456789";
+
+struct Fixture {
+    doc: Document,
+    pages: ObjectId,
+    image: ObjectId,
+    ids: Vec<ObjectId>,
+}
+impl Fixture {
+    fn new(content: &[u8]) -> Self {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let image = doc.add_object(Stream::new(
+            dictionary! {
+                "Type"=>"XObject", "Subtype"=>"Image", "Width"=>PIXELS.len() as i64,
+                "Height"=>1, "BitsPerComponent"=>8, "ColorSpace"=>"DeviceGray"
+            },
+            PIXELS.to_vec(),
+        ));
+        let root = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages});
+        doc.trailer.set("Root", root);
+        doc.objects.insert(
+            pages,
+            Object::Dictionary(
+                dictionary! {"Type"=>"Pages","Kids"=>Vec::<Object>::new(),"Count"=>0},
+            ),
+        );
+        let mut f = Self {
+            doc,
+            pages,
+            image,
+            ids: vec![],
+        };
+        f.page(content);
+        f
+    }
+    fn resources(&self) -> Dictionary {
+        dictionary! {"XObject"=>dictionary! {"Im0"=>self.image}}
+    }
+    fn page(&mut self, content: &[u8]) -> ObjectId {
+        let contents = self
+            .doc
+            .add_object(Stream::new(dictionary! {}, content.to_vec()));
+        let page = self.doc.add_object(dictionary! {"Type"=>"Page","Parent"=>self.pages,
+            "MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],"Resources"=>self.resources(),"Contents"=>contents});
+        self.ids.push(page);
+        let pages = self.doc.get_dictionary_mut(self.pages).unwrap();
+        pages.set("Count", self.ids.len() as i64);
+        pages.set(
+            "Kids",
+            self.ids
+                .iter()
+                .map(|id| Object::Reference(*id))
+                .collect::<Vec<_>>(),
+        );
+        page
+    }
+    fn bytes(&mut self) -> Vec<u8> {
+        let mut out = vec![];
+        self.doc.save_to(&mut out).unwrap();
+        out
+    }
+    fn form(&mut self, raw: &[u8], own_resources: bool) -> ObjectId {
+        let mut dict = dictionary! {"Type"=>"XObject","Subtype"=>"Form","BBox"=>vec![0.into(),0.into(),100.into(),100.into()]};
+        if own_resources {
+            dict.set("Resources", self.resources());
+        }
+        let form = self.doc.add_object(Stream::new(dict, raw.to_vec()));
+        let mut resources = self.resources();
+        resources
+            .get_mut(b"XObject")
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Fm0", form);
+        self.doc
+            .get_dictionary_mut(self.ids[0])
+            .unwrap()
+            .set("Resources", resources);
+        form
+    }
+}
+fn opts() -> EditOptions {
+    EditOptions::default()
+}
+fn request(index: u32, expected: Rect, target: Option<Rect>) -> ImageEdit {
+    ImageEdit {
+        page: 0,
+        index,
+        expected,
+        target,
+    }
+}
+fn single(input: &[u8], expected: Rect, target: Option<Rect>) -> gema_edit::ImageEditResult {
+    edit_images(input, &[request(0, expected, target)], &opts()).unwrap()
+}
+fn rect_eq(actual: Rect, expected: Rect) {
+    for (a, b) in [actual.x, actual.y, actual.width, actual.height]
+        .into_iter()
+        .zip([expected.x, expected.y, expected.width, expected.height])
+    {
+        assert!((a - b).abs() < 0.01, "{actual:?} != {expected:?}");
+    }
+}
+fn content(output: &[u8], number: u32) -> Vec<u8> {
+    let d = Document::load_mem(output).unwrap();
+    let mut raw = Vec::new();
+    for (i, id) in d
+        .get_page_contents(d.get_pages()[&number])
+        .into_iter()
+        .enumerate()
+    {
+        if i > 0 {
+            raw.push(b'\n');
+        }
+        let stream = d.get_object(id).unwrap().as_stream().unwrap();
+        if stream.dict.has(b"Filter") {
+            raw.extend(stream.decompressed_content().unwrap());
+        } else {
+            raw.extend_from_slice(&stream.content);
+        }
+    }
+    raw
+}
+
+#[test]
+fn list_axis_aligned_image_rect() {
+    let input = Fixture::new(DRAW).bytes();
+    let list = list_images(&input, &opts()).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].page, 0);
+    assert_eq!(list[0].index, 0);
+    assert_eq!(list[0].name.as_deref(), Some("Im0"));
+    assert!(!list[0].inline);
+    rect_eq(list[0].rect, OLD);
+}
+#[test]
+fn same_xobject_drawn_twice_gets_two_indices() {
+    let input = Fixture::new(&[DRAW, b"\n", DRAW].concat()).bytes();
+    let list = list_images(&input, &opts()).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!((list[0].index, list[1].index), (0, 1));
+    assert_eq!(list[0].name, list[1].name);
+}
+#[test]
+fn inline_image_is_listed_and_movable() {
+    // EI forma parte del binario: no debe truncarlo por buscar un marcador.
+    let inline = b"BI /W 6 /H 1 /BPC 8 /CS /G ID x EI y EI";
+    let raw = [b"q 100 0 0 50 10 20 cm ".as_slice(), inline, b" Q"].concat();
+    let input = Fixture::new(&raw).bytes();
+    let list = list_images(&input, &opts()).unwrap();
+    assert!(list[0].inline);
+    assert_eq!(list[0].name, None);
+    rect_eq(list[0].rect, OLD);
+    let result = single(&input, OLD, Some(TARGET));
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        TARGET,
+    );
+    assert!(content(&result.output, 1)
+        .windows(inline.len())
+        .any(|w| w == inline));
+}
+#[test]
+fn move_then_list_returns_target() {
+    let result = single(&Fixture::new(DRAW).bytes(), OLD, Some(TARGET));
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        TARGET,
+    );
+}
+#[test]
+fn resize_then_list_returns_target() {
+    let target = Rect {
+        width: 17.25,
+        height: 91.75,
+        ..TARGET
+    };
+    let result = single(&Fixture::new(DRAW).bytes(), OLD, Some(target));
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        target,
+    );
+}
+#[test]
+fn rotated_ctm_image_moves_to_target() {
+    for raw in [
+        b"q 0 100 -50 0 200 20 cm /Im0 Do Q".as_slice(),
+        b"q 80 40 30 60 -10 17 cm /Im0 Do Q",
+        b"q -100 0 25 50 120 20 cm /Im0 Do Q",
+        b"q 1 0.25 0.3 1 7 8 cm q 90 5 3 40 10 20 cm /Im0 Do Q Q",
+    ] {
+        let input = Fixture::new(raw).bytes();
+        let old = list_images(&input, &opts()).unwrap()[0].rect;
+        let target = Rect {
+            width: 42.5,
+            height: 73.25,
+            ..TARGET
+        };
+        let result = single(&input, old, Some(target));
+        assert_eq!(result.report.edits[0].status, Status::Applied);
+        rect_eq(
+            list_images(&result.output, &opts()).unwrap()[0].rect,
+            target,
+        );
+    }
+}
+#[test]
+fn image_bytes_unchanged_after_move() {
+    let mut fixture = Fixture::new(DRAW);
+    let stream = fixture
+        .doc
+        .get_object_mut(fixture.image)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap();
+    stream.set_content(PIXELS.repeat(100));
+    stream.dict.set("Width", (PIXELS.len() * 100) as i64);
+    stream.compress().unwrap();
+    assert!(stream.dict.has(b"Filter"));
+    let input = fixture.bytes();
+    let before = Document::load_mem(&input).unwrap();
+    for target in [
+        TARGET,
+        Rect {
+            width: 21.,
+            height: 15.,
+            ..TARGET
+        },
+    ] {
+        let result = single(&input, OLD, Some(target));
+        let after = Document::load_mem(&result.output).unwrap();
+        assert_eq!(
+            before.get_object(fixture.image).unwrap(),
+            after.get_object(fixture.image).unwrap()
+        );
+    }
+}
+#[test]
+fn delete_removes_invocation_and_orphan_object() {
+    let mut fixture = Fixture::new(DRAW);
+    let image = fixture.image;
+    let result = single(&fixture.bytes(), OLD, None);
+    let after = Document::load_mem(&result.output).unwrap();
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+    assert!(result.report.edits[0].bytes_removed);
+    assert!(!after.objects.contains_key(&image));
+    assert!(!content(&result.output, 1).windows(2).any(|w| w == b"Do"));
+    assert!(!result.output.windows(PIXELS.len()).any(|w| w == PIXELS));
+    let resources = after
+        .get_dictionary(fixture.ids[0])
+        .unwrap()
+        .get(b"Resources")
+        .unwrap()
+        .as_dict()
+        .unwrap();
+    assert!(!resources
+        .get(b"XObject")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .has(b"Im0"));
+}
+#[test]
+fn delete_keeps_object_when_used_elsewhere() {
+    for shared in [false, true] {
+        let mut fixture = Fixture::new(DRAW);
+        fixture.page(DRAW);
+        if shared {
+            let stream = fixture
+                .doc
+                .get_dictionary(fixture.ids[0])
+                .unwrap()
+                .get(b"Contents")
+                .unwrap()
+                .clone();
+            fixture
+                .doc
+                .get_dictionary_mut(fixture.ids[1])
+                .unwrap()
+                .set("Contents", stream);
+        }
+        let input = fixture.bytes();
+        let result = single(&input, OLD, None);
+        assert!(!result.report.edits[0].bytes_removed);
+        let after = Document::load_mem(&result.output).unwrap();
+        assert!(after.objects.contains_key(&fixture.image));
+        assert_eq!(content(&result.output, 2), DRAW);
+        assert_eq!(list_images(&result.output, &opts()).unwrap().len(), 1);
+    }
+}
+#[test]
+fn stale_expected_rect_is_skipped() {
+    let input = Fixture::new(DRAW).bytes();
+    for expected in [
+        Rect { x: 10.51, ..OLD },
+        Rect {
+            width: 100.51,
+            ..OLD
+        },
+    ] {
+        let result = single(&input, expected, Some(TARGET));
+        assert_eq!(result.report.edits[0].status, Status::SkippedStaleSelection);
+        assert_eq!(result.output, input);
+    }
+    let result = single(
+        &input,
+        Rect {
+            x: 10.5,
+            width: 99.5,
+            ..OLD
+        },
+        Some(TARGET),
+    );
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+}
+#[test]
+fn image_inside_form_is_not_listed() {
+    let mut fixture = Fixture::new(b"/Fm0 Do");
+    fixture.form(DRAW, true);
+    assert!(list_images(&fixture.bytes(), &opts()).unwrap().is_empty());
+}
+#[test]
+fn invalid_target_rect_is_skipped() {
+    let input = Fixture::new(DRAW).bytes();
+    for target in [
+        Rect {
+            width: 0.,
+            ..TARGET
+        },
+        Rect {
+            height: -1.,
+            ..TARGET
+        },
+        Rect {
+            x: f64::NAN,
+            ..TARGET
+        },
+        Rect {
+            width: f64::INFINITY,
+            ..TARGET
+        },
+        Rect {
+            x: f64::MAX,
+            width: f64::MAX,
+            ..TARGET
+        },
+    ] {
+        let result = single(&input, OLD, Some(target));
+        assert_eq!(result.report.edits[0].status, Status::SkippedInvalidRect);
+        assert_eq!(result.output, input);
+    }
+}
+#[test]
+fn signed_document_reports_signature() {
+    let mut fixture = Fixture::new(DRAW);
+    fixture.doc.catalog_mut().unwrap().set(
+        "AcroForm",
+        dictionary! {"SigFlags"=>1,"Fields"=>vec![Object::Dictionary(dictionary! {"FT"=>"Sig"})]},
+    );
+    fixture
+        .doc
+        .catalog_mut()
+        .unwrap()
+        .set("Perms", dictionary! {});
+    let result = single(&fixture.bytes(), OLD, Some(TARGET));
+    assert!(result.report.signature.sig_flags);
+    assert!(result.report.signature.sig_field);
+    assert!(result.report.signature.perms);
+    assert!(result.report.modified);
+}
+#[test]
+fn other_page_content_untouched() {
+    let prefix = b"% untouched\nBT /F1 12 Tf (text \\( /Im0 Do) Tj ET\nq 100 0 0 50 10 20 cm";
+    let suffix = b" Q\n0.5000 2.000 m 3 4 l S % end\n";
+    let raw = [prefix.as_slice(), b"/Im0 Do", suffix].concat();
+    let mut fixture = Fixture::new(&raw);
+    fixture.page(b"BT (other page) Tj ET\n0 0 m S");
+    let input = fixture.bytes();
+    let result = single(&input, OLD, Some(TARGET));
+    let after = content(&result.output, 1);
+    assert!(after.starts_with(prefix));
+    assert!(after.ends_with(suffix));
+    let middle = &after[prefix.len()..after.len() - suffix.len()];
+    assert!(middle.windows(7).any(|w| w == b"/Im0 Do"));
+    assert_eq!(content(&result.output, 2), content(&input, 2));
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        TARGET,
+    );
+}
+
+#[test]
+fn original_indices_across_contents_array_and_batch() {
+    let mut fixture = Fixture::new(b"q 100 0 0 50 10 20 cm /Im0 Do");
+    let first = fixture.doc.get_page_contents(fixture.ids[0])[0];
+    let second = fixture.doc.add_object(Stream::new(
+        dictionary! {},
+        b"Q\nq 20 0 0 30 4 5 cm /Im0 Do Q".to_vec(),
+    ));
+    let array = fixture
+        .doc
+        .add_object(vec![Object::Reference(first), Object::Reference(second)]);
+    fixture
+        .doc
+        .get_dictionary_mut(fixture.ids[0])
+        .unwrap()
+        .set("Contents", array);
+    let input = fixture.bytes();
+    let images = list_images(&input, &opts()).unwrap();
+    assert_eq!(images.len(), 2);
+    let result = edit_images(
+        &input,
+        &[
+            request(0, OLD, None),
+            request(1, images[1].rect, Some(TARGET)),
+        ],
+        &opts(),
+    )
+    .unwrap();
+    assert!(result
+        .report
+        .edits
+        .iter()
+        .all(|r| r.status == Status::Applied));
+    assert!(!result.report.edits[0].bytes_removed);
+    let list = list_images(&result.output, &opts()).unwrap();
+    assert_eq!(list.len(), 1);
+    rect_eq(list[0].rect, TARGET);
+}
+#[test]
+fn delete_keeps_image_used_by_form_with_own_or_inherited_resources() {
+    for own in [true, false] {
+        let mut fixture = Fixture::new(&[DRAW, b" /Fm0 Do"].concat());
+        fixture.form(DRAW, own);
+        let result = single(&fixture.bytes(), OLD, None);
+        assert!(!result.report.edits[0].bytes_removed);
+        assert!(Document::load_mem(&result.output)
+            .unwrap()
+            .objects
+            .contains_key(&fixture.image));
+    }
+}
+#[test]
+fn delete_all_uses_in_batch_removes_bytes_and_aliases() {
+    let mut fixture = Fixture::new(&[DRAW, b" ", DRAW].concat());
+    let alias = fixture.doc.add_object(Object::Reference(fixture.image));
+    let map = fixture
+        .doc
+        .add_object(dictionary! {"Im0"=>alias,"UnusedAlias"=>fixture.image});
+    let resources = fixture.doc.add_object(dictionary! {"XObject"=>map});
+    fixture
+        .doc
+        .get_dictionary_mut(fixture.pages)
+        .unwrap()
+        .set("Resources", resources);
+    fixture
+        .doc
+        .get_dictionary_mut(fixture.ids[0])
+        .unwrap()
+        .remove(b"Resources");
+    let result = edit_images(
+        &fixture.bytes(),
+        &[request(0, OLD, None), request(1, OLD, None)],
+        &opts(),
+    )
+    .unwrap();
+    assert!(result.report.edits.iter().all(|r| r.bytes_removed));
+    assert!(!Document::load_mem(&result.output)
+        .unwrap()
+        .objects
+        .contains_key(&fixture.image));
+}
+#[test]
+fn singular_matrix_is_skipped_but_deletion_works() {
+    let input = Fixture::new(b"q 100 50 100 50 10 20 cm /Im0 Do Q").bytes();
+    let old = list_images(&input, &opts()).unwrap()[0].rect;
+    let result = single(&input, old, Some(TARGET));
+    assert_eq!(result.report.edits[0].status, Status::SkippedSingularMatrix);
+    assert_eq!(result.output, input);
+    assert_eq!(
+        single(&input, old, None).report.edits[0].status,
+        Status::Applied
+    );
+}
+#[test]
+fn rotated_page_and_nonzero_media_origin_use_raw_user_coordinates() {
+    let mut fixture = Fixture::new(DRAW);
+    fixture
+        .doc
+        .get_dictionary_mut(fixture.pages)
+        .unwrap()
+        .set("Rotate", 90);
+    fixture.doc.get_dictionary_mut(fixture.ids[0]).unwrap().set(
+        "MediaBox",
+        vec![100.into(), 200.into(), 700.into(), 900.into()],
+    );
+    let input = fixture.bytes();
+    rect_eq(list_images(&input, &opts()).unwrap()[0].rect, OLD);
+    let result = single(&input, OLD, Some(TARGET));
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        TARGET,
+    );
+}
+#[test]
+fn malformed_content_is_skipped_and_listing_does_not_return_partial_data() {
+    for raw in [
+        b"q /Im0 Do (unterminated".as_slice(),
+        b"/Im0 Do 1 2 cm",
+        b"/Im0 Do Q",
+        b"/Im0 Do BI /W 1 ID no-end",
+    ] {
+        let input = Fixture::new(raw).bytes();
+        assert!(list_images(&input, &opts()).is_err());
+        let result = single(&input, OLD, None);
+        assert_eq!(result.report.edits[0].status, Status::SkippedContent);
+        assert_eq!(result.output, input);
+    }
+}
+#[test]
+fn missing_selection_and_duplicate_request_are_reported() {
+    let input = Fixture::new(DRAW).bytes();
+    let mut missing = request(0, OLD, None);
+    missing.page = u32::MAX;
+    let result = edit_images(
+        &input,
+        &[
+            request(7, OLD, None),
+            missing,
+            request(0, OLD, Some(TARGET)),
+            request(0, OLD, None),
+        ],
+        &opts(),
+    )
+    .unwrap();
+    assert_eq!(
+        result
+            .report
+            .edits
+            .iter()
+            .map(|r| r.status)
+            .collect::<Vec<_>>(),
+        vec![
+            Status::SkippedNotFound,
+            Status::SkippedNotFound,
+            Status::Applied,
+            Status::SkippedStaleSelection
+        ]
+    );
+}
+#[test]
+fn budgets_are_enforced() {
+    let input = Fixture::new(DRAW).bytes();
+    let tiny = EditOptions {
+        max_input_bytes: 1,
+        ..opts()
+    };
+    assert!(matches!(
+        list_images(&input, &tiny),
+        Err(EditError::LimitExceeded(_))
+    ));
+    let tiny = EditOptions {
+        max_decompressed_bytes: 1,
+        ..opts()
+    };
+    assert!(matches!(
+        edit_images(&input, &[request(0, OLD, None)], &tiny),
+        Err(EditError::LimitExceeded(_))
+    ));
+    let tiny = EditOptions {
+        max_content_operations: 1,
+        ..opts()
+    };
+    assert!(list_images(&input, &tiny).is_err());
+    assert_eq!(
+        edit_images(&input, &[request(0, OLD, None)], &tiny)
+            .unwrap()
+            .report
+            .edits[0]
+            .status,
+        Status::SkippedContent
+    );
+}
+#[test]
+fn inline_delete_drops_old_stream_but_keeps_shared_streams() {
+    let raw = b"q 100 0 0 50 10 20 cm BI /W 3 /H 1 /BPC 8 /CS /G ID abc EI Q";
+    for shared in [true, false] {
+        let mut fixture = Fixture::new(raw);
+        if shared {
+            let old = fixture.doc.get_page_contents(fixture.ids[0])[0];
+            fixture.page(b"");
+            fixture
+                .doc
+                .get_dictionary_mut(fixture.ids[1])
+                .unwrap()
+                .set("Contents", old);
+        }
+        let result = single(&fixture.bytes(), OLD, None);
+        assert_eq!(result.report.edits[0].bytes_removed, !shared);
+        assert_eq!(
+            list_images(&result.output, &opts()).unwrap().len(),
+            usize::from(shared)
+        );
+    }
+}
+#[cfg(feature = "serde")]
+#[test]
+fn report_and_inputs_serialize_with_stable_schema() {
+    let edit = request(0, OLD, Some(TARGET));
+    let json = serde_json::to_value(&edit).unwrap();
+    assert_eq!(serde_json::from_value::<ImageEdit>(json).unwrap(), edit);
+    let result = single(&Fixture::new(DRAW).bytes(), OLD, Some(TARGET));
+    let report = serde_json::to_value(result.report).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["edits"][0]["status"], "applied");
+    assert_eq!(report["edits"][0]["bytes_removed"], false);
+}
+
+#[test]
+fn filtered_inline_image_is_moved_without_changing_encoded_bytes() {
+    use std::io::Write;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(b"x EI y").unwrap();
+    let compressed = encoder.finish().unwrap();
+    for (filter, encoded) in [
+        ("Fl", compressed),
+        ("AHx", b"782045492079>".to_vec()),
+        ("A85", b"BOu!rDZ~>".to_vec()),
+    ] {
+        let mut raw =
+            format!("q 100 0 0 50 10 20 cm BI /W 6 /H 1 /BPC 8 /CS /G /F /{filter} ID\r\n")
+                .into_bytes();
+        raw.extend_from_slice(&encoded);
+        raw.extend_from_slice(b"\nEI Q");
+        let input = Fixture::new(&raw).bytes();
+        let result = single(&input, OLD, Some(TARGET));
+        assert_eq!(result.report.edits[0].status, Status::Applied);
+        rect_eq(
+            list_images(&result.output, &opts()).unwrap()[0].rect,
+            TARGET,
+        );
+        assert!(content(&result.output, 1)
+            .windows(encoded.len())
+            .any(|w| w == encoded));
+    }
+}
+#[test]
+fn malformed_contents_array_is_not_silently_ignored() {
+    let mut fixture = Fixture::new(DRAW);
+    let stream = fixture.doc.get_page_contents(fixture.ids[0])[0];
+    fixture.doc.get_dictionary_mut(fixture.ids[0]).unwrap().set(
+        "Contents",
+        vec![Object::Reference(stream), Object::Integer(7)],
+    );
+    let input = fixture.bytes();
+    assert!(list_images(&input, &opts()).is_err());
+    let result = single(&input, OLD, None);
+    assert_eq!(result.report.edits[0].status, Status::SkippedContent);
+    assert_eq!(result.output, input);
+}
+#[test]
+fn unreadable_other_page_prevents_claiming_image_bytes_removed() {
+    let mut fixture = Fixture::new(DRAW);
+    fixture.page(b"q /Im0 Do (unterminated");
+    let result = single(&fixture.bytes(), OLD, None);
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+    assert!(!result.report.edits[0].bytes_removed);
+    assert!(Document::load_mem(&result.output)
+        .unwrap()
+        .objects
+        .contains_key(&fixture.image));
+}
+#[test]
+fn non_resource_reference_keeps_image_bytes() {
+    let mut fixture = Fixture::new(DRAW);
+    fixture
+        .doc
+        .catalog_mut()
+        .unwrap()
+        .set("PrivateImageReference", fixture.image);
+    let result = single(&fixture.bytes(), OLD, None);
+    assert!(!result.report.edits[0].bytes_removed);
+    assert!(Document::load_mem(&result.output)
+        .unwrap()
+        .objects
+        .contains_key(&fixture.image));
+}
+#[test]
+fn empty_edits_preserve_input_and_report_signature() {
+    let mut fixture = Fixture::new(DRAW);
+    fixture
+        .doc
+        .catalog_mut()
+        .unwrap()
+        .set("Perms", dictionary! {});
+    let input = fixture.bytes();
+    let result = edit_images(&input, &[], &opts()).unwrap();
+    assert!(!result.report.modified);
+    assert_eq!(result.output, input);
+    assert!(result.report.signature.perms);
+}
+
+#[test]
+fn dct_inline_boundary_ignores_eoi_inside_app_segment() {
+    // Estructura JPEG mínima para delimitar datos (no se decodifica): un APP
+    // contiene FF D9 seguido de EI; el EOI real llega después de SOS.
+    let jpeg = [
+        255, 216, 255, 225, 0, 9, 255, 217, b' ', b'E', b'I', b' ', 0, 255, 218, 0, 2, 1, 255, 0,
+        2, 255, 217,
+    ];
+    let mut raw = b"q 100 0 0 50 10 20 cm BI /W 1 /H 1 /BPC 8 /CS /G /F /DCT ID ".to_vec();
+    raw.extend_from_slice(&jpeg);
+    raw.extend_from_slice(b" EI Q");
+    let input = Fixture::new(&raw).bytes();
+    let result = single(&input, OLD, Some(TARGET));
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+    rect_eq(
+        list_images(&result.output, &opts()).unwrap()[0].rect,
+        TARGET,
+    );
+    assert!(content(&result.output, 1)
+        .windows(jpeg.len())
+        .any(|w| w == jpeg));
+}
+#[test]
+fn nested_type3_surface_prevents_unverified_byte_removal() {
+    let mut fixture = Fixture::new(DRAW);
+    let mut resources = fixture.resources();
+    resources.set(
+        "Font",
+        dictionary! {"F3"=>dictionary! {"Subtype"=>"Type3","CharProcs"=>dictionary! {}}},
+    );
+    fixture
+        .doc
+        .get_dictionary_mut(fixture.ids[0])
+        .unwrap()
+        .set("Resources", resources);
+    let result = single(&fixture.bytes(), OLD, None);
+    assert!(!result.report.edits[0].bytes_removed);
+    assert!(Document::load_mem(&result.output)
+        .unwrap()
+        .objects
+        .contains_key(&fixture.image));
+}
+
+#[test]
+fn inline_repeated_in_contents_keeps_bytes_removed_false() {
+    let raw = b"q 100 0 0 50 10 20 cm BI /W 3 /H 1 /BPC 8 /CS /G ID abc EI Q";
+    let mut fixture = Fixture::new(raw);
+    let stream = fixture.doc.get_page_contents(fixture.ids[0])[0];
+    fixture.doc.get_dictionary_mut(fixture.ids[0]).unwrap().set(
+        "Contents",
+        vec![Object::Reference(stream), Object::Reference(stream)],
+    );
+    let result = single(&fixture.bytes(), OLD, None);
+    assert_eq!(result.report.edits[0].status, Status::Applied);
+    assert!(!result.report.edits[0].bytes_removed);
+    assert_eq!(list_images(&result.output, &opts()).unwrap().len(), 1);
+}

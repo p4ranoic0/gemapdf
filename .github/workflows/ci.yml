@@ -158,7 +158,7 @@ jobs:
       # útiles en 120 s (medido en local el 2026-09-20).
       - name: sembrar el corpus con el fixture del repo
         run: |
-          for t in analyze compress compress_with_control edit_text arrange_pages; do
+          for t in analyze compress compress_with_control edit_text arrange_pages edit_images; do
             mkdir -p "fuzz/corpus/$t"
             cp crates/gema-edit/tests/fixtures/editor-fuentes.pdf "fuzz/corpus/$t/"
           done
@@ -168,7 +168,7 @@ jobs:
           cp crates/gema-jpx/tests/fixtures/*.jp2 fuzz/corpus/jpx_decode/
           mkdir -p fuzz/corpus/raster_rebuild
           printf 'q 2 0 0 -1 0 1 cm BI /W 2 /H 1 /BPC 8 /CS /G ID ab EI Q' > fuzz/corpus/raster_rebuild/seed
-      - name: los ocho targets compilan
+      - name: los nueve targets compilan
         run: cargo +nightly fuzz build
       # 120 s por target: suficiente para que un crash reproducible aparezca en
       # la corrida diaria sin convertir el job en una maratón.
@@ -180,6 +180,8 @@ jobs:
         run: cargo +nightly fuzz run compress_with_control -- -max_total_time=120
       - name: edit_text
         run: cargo +nightly fuzz run edit_text -- -max_total_time=120
+      - name: edit_images
+        run: cargo +nightly fuzz run edit_images -- -max_total_time=120 -max_len=4194304
       - name: arrange_pages
         run: cargo +nightly fuzz run arrange_pages -- -max_total_time=120
       - name: jpx_decode

@@ -3,6 +3,21 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Sin publicar
+
+- `gema-edit`: `list_images` y `edit_images` enumeran, mueven, redimensionan y
+  borran invocaciones de imágenes existentes, incluidas inline, sin recomprimir
+  sus bytes. Conservan los demás operadores, comprueban selecciones obsoletas
+  y admiten CTM rotadas o sesgadas. Los índices son los originales por página;
+  las cajas usan coordenadas de usuario sin aplicar `/Rotate` ni trasladar el
+  MediaBox. Las imágenes dentro de Forms no se enumeran en esta versión.
+- El borrado retira recursos y objetos de imagen cuando ya no se usan; el
+  informe indica `bytes_removed` y firmas digitales. Si otra página, Form o
+  referencia conserva la imagen, o no puede comprobarse su uso, los bytes se
+  conservan y el indicador es falso.
+- `gema-wasm`: bindings `list_images` y `edit_images` con informe serializable.
+- Nuevo target de fuzz `edit_images`, incluido en el CI diario.
+
 ## 0.13.0 — 2026-12-03
 
 ### Added

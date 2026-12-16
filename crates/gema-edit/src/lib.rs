@@ -29,6 +29,12 @@ pub use error::{EditError, LimitKind};
 pub mod options;
 pub use options::{EditOptions, ObjectBudget};
 
+mod images;
+pub use images::{
+    edit_images, list_images, ImageDocumentReport, ImageEdit, ImageEditReport, ImageEditResult,
+    ImageEditStatus, PageImage, Rect, IMAGE_REPORT_SCHEMA_VERSION,
+};
+
 mod inspect;
 mod pages;
 pub use pages::{

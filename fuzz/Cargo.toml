@@ -70,3 +70,10 @@ path = "fuzz_targets/raster_rebuild.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "edit_images"
+path = "fuzz_targets/edit_images.rs"
+test = false
+doc = false
+bench = false
