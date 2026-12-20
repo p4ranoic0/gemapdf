@@ -95,6 +95,11 @@ jobs:
       - run: cargo test -p gema-cli
       - run: cargo test -p gema-wasm
       - run: cargo test -p gema-jpx -- --nocapture
+      # corpus de PDFs reales (tests/corpus/*.pdf): ~1,2 s en total, corre en cada push
+      - name: corpus de PDFs reales
+        run: |
+          cargo test -p gema-compress --test corpus -- --nocapture
+          cargo test -p gema-edit --test corpus -- --nocapture
   wasm:
     runs-on: ubuntu-latest
     steps:
