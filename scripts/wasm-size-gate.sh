@@ -96,14 +96,14 @@
 #             techo subido por decisión de HG (2026-12-16): fotos «cover» (Word, ReportLab, HTML→PDF)
 #             quedaban cortadas al moverlas. Medido en macOS desde un worktree.
 #
-#   0.14.3    quitar /PieceInfo (datos privados de Illustrator) al comprimir    1843155   +1026  722077  +348
+#   0.14.3    quitar /PieceInfo (datos privados de Illustrator) al comprimir    1843344   +1215  722127  +398
 #             techo subido por decisión de HG (2026-12-20): un PDF de Illustrator de 666 MB no bajaba
 #             con ninguna herramienta (650 MB de AIPDFPrivateData). Medido en macOS desde un worktree.
 #
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1843155}"
+CEILING="${1:-1843344}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1
