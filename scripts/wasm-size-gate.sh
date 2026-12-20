@@ -100,14 +100,14 @@
 #             techo subido por decisión de HG (2026-12-20): un PDF de Illustrator de 666 MB no bajaba
 #             con ninguna herramienta (650 MB de AIPDFPrivateData). Medido en macOS desde un worktree.
 #
-#   0.14.4    gema-jpx: CMYK, capas, 5 progresiones, tiles y tile-parts        1850057   +6713
+#   0.14.4    gema-jpx: CMYK, capas, 5 progresiones, tiles y tile-parts        1849859   +6515  725223 +3096
 #             techo subido por decisión de HG (2026-12-20): JPX de Illustrator/Adobe (CMYK, 6 capas,
 #             RLCP, varios tiles) quedaban intactos; PDF real 10,35 → 7,62 MB. Medido en macOS.
 #
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1850057}"
+CEILING="${1:-1849859}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 wasm-pack build --target web >/dev/null 2>&1
