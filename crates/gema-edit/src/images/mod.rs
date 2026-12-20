@@ -4,6 +4,8 @@ mod content;
 mod geometry;
 mod parser;
 mod resources;
+#[cfg(test)]
+mod tests;
 mod types;
 pub use types::*;
 
@@ -91,9 +93,11 @@ fn page_images(
 /// Flate, ASCIIHex, ASCII85 y DCT. Otros filtros o espacios de color inline
 /// cuya longitud no se pueda medir se rechazan como contenido no soportado.
 /// Con clips explícitos, `rect` intersecta las cajas de sus paths y de la
-/// imagen. Se omiten intersecciones vacías y clips que no puedan moverse en
-/// un grupo `q … Q` exclusivo de esa imagen (por ejemplo, compartidos con
-/// texto). Los índices conservan los ordinales de las invocaciones omitidas.
+/// imagen. Se admiten clips rectangulares compartidos que contienen toda la
+/// imagen; moverla o escalarla exige mantener el destino dentro de ese clip.
+/// Los demás clips requieren un grupo `q … Q` exclusivo de esa imagen.
+/// Se omiten intersecciones vacías. Los índices conservan los ordinales de
+/// las invocaciones omitidas.
 pub fn list_images(input: &[u8], opts: &EditOptions) -> Result<Vec<PageImage>, EditError> {
     let doc = load(input, opts)?;
     if doc.is_encrypted() {
@@ -111,13 +115,8 @@ pub fn list_images(input: &[u8], opts: &EditOptions) -> Result<Vec<PageImage>, E
         };
         for (index, image) in images.into_iter().enumerate() {
             let invocation = image.invocation;
-            let rect = match invocation.clip {
-                ImageClip::Unclipped => invocation.ctm.bounds(),
-                ImageClip::Group {
-                    visible: Some(rect),
-                    ..
-                } => rect,
-                _ => continue,
+            let Some(rect) = invocation.clip.visible(invocation.ctm) else {
+                continue;
             };
             out.push(PageImage {
                 page: number - 1,
@@ -145,8 +144,10 @@ pub fn list_images(input: &[u8], opts: &EditOptions) -> Result<Vec<PageImage>, E
 /// objeto de imagen. Ante usos, referencias o contenido sin inspeccionar se
 /// conserva el objeto y se informa `false`.
 /// Los grupos con clip exclusivo se mueven completos y `expected` usa su
-/// caja visible. Los clips compartidos o con intersección vacía devuelven
-/// `skipped_clipped`, también al solicitar un borrado.
+/// caja visible. Bajo un clip rectangular compartido que contiene la imagen
+/// entera se transforma sólo la invocación, conservando el clip y exigiendo
+/// que contenga también el destino. Los demás clips compartidos o con
+/// intersección vacía devuelven `skipped_clipped`, también al borrar.
 pub fn edit_images(
     input: &[u8],
     edits: &[ImageEdit],
@@ -220,26 +221,25 @@ pub fn edit_images(
                 continue;
             };
             let invocation = &image.invocation;
-            let visible = match invocation.clip {
-                ImageClip::Unclipped => invocation.ctm.bounds(),
-                ImageClip::Group {
-                    visible: Some(rect),
-                    ..
-                } => rect,
-                _ => {
-                    report.edits[i].status = ImageEditStatus::SkippedClipped;
-                    continue;
-                }
+            let Some(visible) = invocation.clip.visible(invocation.ctm) else {
+                report.edits[i].status = ImageEditStatus::SkippedClipped;
+                continue;
             };
             let status = if visible.stale(edit.expected) || selected.contains(&edit.index) {
                 ImageEditStatus::SkippedStaleSelection
             } else {
                 let replacement = if let Some(target) = edit.target {
-                    let matrix = match invocation.clip {
-                        ImageClip::Group { ctm, .. } => ctm.mapping_rect(visible, target),
-                        _ => invocation.ctm.mapping(target),
+                    if let ImageClip::Contained(bounds) = invocation.clip {
+                        if !bounds.contains(target) {
+                            report.edits[i].status = ImageEditStatus::SkippedClipped;
+                            continue;
+                        }
+                    }
+                    let ctm = match invocation.clip {
+                        ImageClip::Group { ctm, .. } => ctm,
+                        _ => invocation.ctm,
                     };
-                    let Some(matrix) = matrix else {
+                    let Some(matrix) = ctm.mapping_rect(visible, target) else {
                         report.edits[i].status = ImageEditStatus::SkippedSingularMatrix;
                         continue;
                     };

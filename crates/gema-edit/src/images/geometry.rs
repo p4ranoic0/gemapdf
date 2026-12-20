@@ -35,10 +35,6 @@ impl Affine {
         }
     }
 
-    pub fn mapping(self, target: Rect) -> Option<Self> {
-        self.mapping_rect(self.bounds(), target)
-    }
-
     pub fn mapping_rect(self, old: Rect, target: Rect) -> Option<Self> {
         let [a, b, c, d, e, f] = self.0;
         let det = a * d - b * c;

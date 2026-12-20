@@ -3,6 +3,16 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- `gema-edit`: list and edit images fully contained in shared rectangular
+  page clips, including Chrome/Skia PDFs. Moving and resizing preserve image
+  orientation, outer transforms and marked-content sequences crossing `q`/`Q`.
+  Destinations must remain inside the shared clip; genuinely cropped shared
+  images and non-rectangular shared clips remain unsupported.
+
 ## 0.14.4 — 2026-12-20
 
 ### Fixed

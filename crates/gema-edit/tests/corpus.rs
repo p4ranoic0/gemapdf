@@ -56,6 +56,170 @@ fn object_as_f64(obj: &Object) -> Option<f64> {
     }
 }
 
+type MarkedContent = Vec<(String, Vec<Object>)>;
+
+// Observador independiente de list_images: compone cada cm y mantiene las
+// pilas de estado gráfico y marked content por separado.
+fn chrome_content_state(input: &[u8]) -> (Vec<[f64; 6]>, MarkedContent) {
+    let doc = Document::load_mem(input).unwrap();
+    let mut matrices = Vec::new();
+    let mut marked = Vec::new();
+    for page in doc.get_pages().values() {
+        let mut ctm = [1., 0., 0., 1., 0., 0.];
+        let mut stack = Vec::new();
+        let mut depth = 0;
+        for op in doc.get_and_decode_page_content(*page).unwrap().operations {
+            match op.operator.as_str() {
+                "q" => stack.push(ctm),
+                "Q" => ctm = stack.pop().unwrap(),
+                "cm" => {
+                    let v: Vec<_> = op
+                        .operands
+                        .iter()
+                        .map(|o| object_as_f64(o).unwrap())
+                        .collect();
+                    let [a, b, c, d, e, f] = ctm;
+                    ctm = [
+                        v[0] * a + v[1] * c,
+                        v[0] * b + v[1] * d,
+                        v[2] * a + v[3] * c,
+                        v[2] * b + v[3] * d,
+                        v[4] * a + v[5] * c + e,
+                        v[4] * b + v[5] * d + f,
+                    ];
+                }
+                "Do" => matrices.push(ctm),
+                "BMC" | "BDC" | "EMC" => {
+                    if op.operator == "EMC" {
+                        assert!(depth > 0);
+                        depth -= 1;
+                    } else {
+                        depth += 1;
+                    }
+                    marked.push((op.operator, op.operands));
+                }
+                _ => {}
+            }
+        }
+        assert!(stack.is_empty());
+        assert_eq!(depth, 0);
+    }
+    (matrices, marked)
+}
+
+#[test]
+fn chrome_all_images_move_resize_delete_preserving_orientation_and_tags() {
+    let opts = EditOptions::default();
+    for name in ["chrome-arial.pdf", "chrome-headless.pdf"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/corpus")
+            .join(name);
+        let input = std::fs::read(path).unwrap();
+        let images = list_images(&input, &opts).unwrap();
+        assert_eq!(images.len(), 3, "{name}");
+        let (matrices, tags) = chrome_content_state(&input);
+        assert_eq!(matrices.len(), images.len());
+        for (i, image) in images.iter().enumerate() {
+            let expected = [
+                Rect {
+                    x: 66.,
+                    y: 275.67,
+                    width: 216.,
+                    height: 162.,
+                },
+                Rect {
+                    x: 351.75,
+                    y: 289.92,
+                    width: 139.5,
+                    height: 140.25,
+                },
+                Rect {
+                    x: 58.5,
+                    y: if name == "chrome-arial.pdf" {
+                        523.92
+                    } else {
+                        524.67
+                    },
+                    width: 240.,
+                    height: 150.,
+                },
+            ][i];
+            assert!(rect_close(image.rect, expected), "{name}: {image:?}");
+            for target in [
+                Some(Rect {
+                    x: image.rect.x + 10.,
+                    y: image.rect.y - 10.,
+                    ..image.rect
+                }),
+                Some(Rect {
+                    width: image.rect.width * 0.8,
+                    height: image.rect.height * 1.1,
+                    ..image.rect
+                }),
+                None,
+            ] {
+                let edit = ImageEdit {
+                    page: image.page,
+                    index: image.index,
+                    expected: image.rect,
+                    target,
+                };
+                let result = edit_images(&input, &[edit], &opts).unwrap();
+                assert_eq!(
+                    result.report.edits[0].status,
+                    ImageEditStatus::Applied,
+                    "{name}: {image:?}"
+                );
+                let after = list_images(&result.output, &opts).unwrap();
+                let (after_matrices, after_tags) = chrome_content_state(&result.output);
+                assert_eq!(after_tags, tags, "{name}: marked content changed");
+                let mut expected_matrices = matrices.clone();
+                if let Some(target) = target {
+                    assert_eq!(after.len(), 3);
+                    assert_eq!(after_matrices.len(), expected_matrices.len());
+                    assert!(
+                        rect_close(after[i].rect, target),
+                        "{name}: {:?} != {target:?}",
+                        after[i].rect
+                    );
+                    if target.width == image.rect.width && target.height == image.rect.height {
+                        assert!((after[i].rect.x - image.rect.x - 10.).abs() < 1e-9);
+                        assert!((after[i].rect.y - image.rect.y + 10.).abs() < 1e-9);
+                        assert!((after[i].rect.width - image.rect.width).abs() < 1e-9);
+                        assert!((after[i].rect.height - image.rect.height).abs() < 1e-9);
+                    }
+                    let sx = target.width / image.rect.width;
+                    let sy = target.height / image.rect.height;
+                    let [a, b, c, d, e, f] = matrices[i];
+                    // Escalas positivas conservan orientación, incluida la
+                    // inversión que ya traía la imagen en el PDF original.
+                    expected_matrices[i] = [
+                        a * sx,
+                        b * sy,
+                        c * sx,
+                        d * sy,
+                        target.x + (e - image.rect.x) * sx,
+                        target.y + (f - image.rect.y) * sy,
+                    ];
+                } else {
+                    assert_eq!(after.len(), 2);
+                    expected_matrices.remove(i);
+                    assert_eq!(after_matrices.len(), expected_matrices.len());
+                }
+                for (actual, expected) in after_matrices.iter().zip(&expected_matrices) {
+                    assert!(
+                        actual
+                            .iter()
+                            .zip(expected)
+                            .all(|(a, e)| (a - e).abs() < RECT_TOLERANCE),
+                        "{name}: {actual:?} != {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Calcula la mitad superior de la página 1 usando su `/MediaBox` (heredado si
 /// hace falta), con respaldo A4 si no estuviera presente.
 fn first_page_top_half(doc: &Document) -> TextRegion {
@@ -133,6 +297,9 @@ fn corpus_images_list_move_and_delete() {
             }
         };
 
+        if matches!(name, "chrome-arial.pdf" | "chrome-headless.pdf") {
+            assert_eq!(images.len(), 3, "{name}: Chrome must list all three images");
+        }
         if images.is_empty() {
             eprintln!("{name} [images]: 0 imágenes listadas");
             continue;

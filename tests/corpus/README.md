@@ -22,7 +22,14 @@ Tamaño total del corpus: **~3,2 MiB** (límite del repositorio: < 8 MiB; máxim
 ## Huecos conocidos
 
 1. **Fuentes `Type 3` → `skipped_unsupported_text`**: en macOS, Chrome emite la fuente del sistema (`.SFNS`) como `Type 3` (`chrome-headless.pdf` y su derivado `qpdf-objstm.pdf`), lo que hace que `remove_text_glyphs` devuelva `skipped_unsupported_text`. El mismo HTML con `Arial`, `Georgia` y `Courier New` (`chrome-arial.pdf`) se emite como `CID TrueType` (`Identity-H`), equivalente al comportamiento en Windows y Linux, y `remove_text_glyphs` sí borra los glifos (`removed`).
-2. **Clips compartidos de Skia → imágenes omitidas por `list_images`**: en `chrome-headless.pdf`, `chrome-arial.pdf` y `qpdf-objstm.pdf`, Skia envuelve las dos imágenes de la página 1 junto con otros operadores de pintura bajo un clip compartido (`W* n`). Como no puede moverse en un grupo `q … Q` exclusivo, `list_images` las omite por diseño y sólo lista la imagen `object-fit: cover` de la página 2 (que sí tiene un clip exclusivo).
+
+Las tres imágenes de `chrome-headless.pdf`, `chrome-arial.pdf` y `qpdf-objstm.pdf`
+se listan y pueden moverse, redimensionarse y borrarse. El clip rectangular
+compartido de la página 1 contiene enteras sus dos imágenes: se conserva y se
+transforma sólo cada invocación, manteniendo el destino dentro del clip. La
+imagen `object-fit: cover` de la página 2 conserva su clip exclusivo. Las
+matrices con altura negativa y los BDC/EMC que cruzan límites `q`/`Q` se
+conservan; no eran la causa de la omisión.
 
 ## Generadores omitidos
 

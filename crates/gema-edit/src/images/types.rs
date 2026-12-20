@@ -19,6 +19,13 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub(super) fn contains(self, other: Self) -> bool {
+        other.x >= self.x
+            && other.y >= self.y
+            && other.x + other.width <= self.x + self.width
+            && other.y + other.height <= self.y + self.height
+    }
+
     pub(super) fn intersection(self, other: Self) -> Option<Self> {
         let x = self.x.max(other.x);
         let y = self.y.max(other.y);
@@ -70,8 +77,9 @@ pub struct PageImage {
     /// Nombre de recurso sin `/`; `None` para imágenes inline.
     pub name: Option<String>,
     /// Caja de la imagen, intersectada con las cajas de sus clips activos.
-    /// Sólo se listan clips que pueden moverse junto con la imagen sin
-    /// afectar a otros operadores de pintura; las curvas usan su bounding box.
+    /// Se admiten clips exclusivos que pueden moverse con la imagen y clips
+    /// rectangulares compartidos que la contienen entera. Las curvas de los
+    /// clips exclusivos usan su bounding box.
     pub rect: Rect,
     /// Si procede de `BI … ID … EI`.
     pub inline: bool,
@@ -111,8 +119,8 @@ pub enum ImageEditStatus {
     SkippedEncrypted,
     /// Contenido ilegible o ambiguo.
     SkippedContent,
-    /// Clip activo sin un grupo exclusivo que pueda transformarse completo,
-    /// o imagen completamente fuera de la caja de sus clips.
+    /// Clip que recorta la imagen sin un grupo exclusivo transformable,
+    /// intersección vacía o destino fuera de un clip rectangular compartido.
     SkippedClipped,
 }
 

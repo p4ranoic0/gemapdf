@@ -154,6 +154,146 @@ fn list_axis_aligned_image_rect() {
 }
 
 #[test]
+fn shared_page_clip_with_flipped_image_and_crossed_marked_content() {
+    let mut missing = Vec::new();
+    for shared_clip in [false, true] {
+        for flipped in [false, true] {
+            for marked in [false, true] {
+                let clip = if shared_clip {
+                    "0 0 600 600 re W* n 1 1 2 2 re f"
+                } else {
+                    ""
+                };
+                let (open, cross, close) = if marked {
+                    (
+                        "/Span <</MCID 0>> BDC",
+                        "EMC /Figure <</MCID 1>> BDC",
+                        "EMC",
+                    )
+                } else {
+                    ("", "", "")
+                };
+                let (height, y) = if flipped { (-50, 70) } else { (50, 20) };
+                let raw = format!(
+                    "q {clip} {open} q 2 0 0 2 5 7 cm q 100 0 0 {height} 10 {y} cm \
+                     {cross} /Im0 Do Q Q {close} Q"
+                );
+                let input = Fixture::new(raw.as_bytes()).bytes();
+                let images = list_images(&input, &opts()).unwrap();
+                if images.len() != 1 {
+                    missing.push((shared_clip, flipped, marked));
+                    continue;
+                }
+                let old = Rect {
+                    x: 25.,
+                    y: 47.,
+                    width: 200.,
+                    height: 100.,
+                };
+                rect_eq(images[0].rect, old);
+                for target in [
+                    Rect {
+                        x: old.x + 10.,
+                        y: old.y - 10.,
+                        ..old
+                    },
+                    Rect {
+                        x: 30.,
+                        y: 40.,
+                        width: 240.,
+                        height: 80.,
+                    },
+                ] {
+                    let result = single(&input, old, Some(target));
+                    assert_eq!(result.report.edits[0].status, Status::Applied);
+                    rect_eq(
+                        list_images(&result.output, &opts()).unwrap()[0].rect,
+                        target,
+                    );
+                    // Sólo se envuelve el Do: cm (incluido su signo), tags y
+                    // operadores ajenos quedan literalmente intactos.
+                    let after = content(&result.output, 1);
+                    let start = raw.find("/Im0 Do").unwrap();
+                    assert!(after.starts_with(&raw.as_bytes()[..start]));
+                    assert!(after.ends_with(&raw.as_bytes()[start + 7..]));
+                }
+                let deleted = single(&input, old, None);
+                assert_eq!(deleted.report.edits[0].status, Status::Applied);
+                assert!(list_images(&deleted.output, &opts()).unwrap().is_empty());
+                assert_eq!(
+                    content(&deleted.output, 1),
+                    raw.replace("/Im0 Do", "\n").as_bytes()
+                );
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "omitted (shared_clip, flipped, marked): {missing:?}"
+    );
+}
+
+#[test]
+fn shared_rectangle_keeps_destination_inside_clip() {
+    // Dos clips heredados: la caja permitida es su intersección, no la unión.
+    let raw = [
+        b"q 0 0 300 300 re W n 1 1 2 2 re f q 0 0 200 200 re W* n 1 1 2 2 re f ".as_slice(),
+        DRAW,
+        b" Q Q",
+    ]
+    .concat();
+    let input = Fixture::new(&raw).bytes();
+    rect_eq(list_images(&input, &opts()).unwrap()[0].rect, OLD);
+    for target in [
+        Rect { x: -1., ..OLD },
+        Rect { y: -1., ..OLD },
+        Rect { x: 101., ..OLD },
+        Rect { y: 151., ..OLD },
+        Rect { width: 191., ..OLD },
+        Rect {
+            height: 181.,
+            ..OLD
+        },
+    ] {
+        let result = single(&input, OLD, Some(target));
+        assert_eq!(result.report.edits[0].status, Status::SkippedClipped);
+        assert_eq!(result.output, input);
+    }
+    // Los bordes exactos se admiten; una segunda edición usa el nuevo rect.
+    let target = Rect {
+        x: 0.,
+        y: 0.,
+        width: 200.,
+        height: 200.,
+    };
+    let moved = single(&input, OLD, Some(target));
+    assert_eq!(moved.report.edits[0].status, Status::Applied);
+    rect_eq(list_images(&moved.output, &opts()).unwrap()[0].rect, target);
+    let again = single(&moved.output, target, Some(OLD));
+    assert_eq!(again.report.edits[0].status, Status::Applied);
+    rect_eq(list_images(&again.output, &opts()).unwrap()[0].rect, OLD);
+}
+
+#[test]
+fn shared_nonrectangular_clip_bounds_do_not_prove_containment() {
+    for clip in [
+        "0 0 m 300 0 l 300 300 l h W n",          // triángulo
+        "0 0 300 300 re 10 20 100 50 re W* n",    // hueco
+        "0 0 m 300 0 300 0 300 300 c h W n",      // curva
+        "q 1 1 -1 1 150 0 cm 0 0 150 150 re W n", // rect girado
+    ] {
+        let end = if clip.starts_with('q') { "Q Q" } else { "Q" };
+        let raw = format!("q {clip} 1 1 2 2 re f q 100 0 0 50 10 20 cm /Im0 Do Q {end}");
+        let input = Fixture::new(raw.as_bytes()).bytes();
+        assert!(list_images(&input, &opts()).unwrap().is_empty(), "{clip}");
+        assert_eq!(
+            single(&input, OLD, Some(TARGET)).report.edits[0].status,
+            Status::SkippedClipped
+        );
+    }
+}
+
+#[test]
 fn ascii85_flate_content_lists_and_moves_image() {
     let mut fixture = Fixture::new(DRAW);
     let id = fixture.doc.get_page_contents(fixture.ids[0])[0];
@@ -881,7 +1021,7 @@ const VISIBLE: Rect = Rect {
     height: 257.,
 };
 const SHARED_CLIP: &[u8] =
-    b"q 10 20 100 50 re W n q 100 0 0 50 10 20 cm /Im0 Do Q BT (shared) Tj ET Q";
+    b"q 10 20 90 40 re W n q 100 0 0 50 10 20 cm /Im0 Do Q BT (shared) Tj ET Q";
 
 #[test]
 fn clipped_image_lists_visible_box() {
@@ -936,7 +1076,7 @@ fn clipped_image_resizes_with_its_clip() {
 }
 
 #[test]
-fn clip_shared_with_text_is_not_listed() {
+fn cropping_clip_shared_with_text_is_not_listed() {
     assert!(list_images(&Fixture::new(SHARED_CLIP).bytes(), &opts())
         .unwrap()
         .is_empty());
@@ -1065,9 +1205,9 @@ fn every_other_paint_operator_prevents_moving_a_shared_clip() {
         for before in [true, false] {
             let draw = "q 100 0 0 50 10 20 cm /Im0 Do Q";
             let raw = if before {
-                format!("q 10 20 100 50 re W n q {paint} Q {draw} Q")
+                format!("q 10 20 90 40 re W n q {paint} Q {draw} Q")
             } else {
-                format!("q 10 20 100 50 re W n {draw} q {paint} Q Q")
+                format!("q 10 20 90 40 re W n {draw} q {paint} Q Q")
             };
             let input = Fixture::new(raw.as_bytes()).bytes();
             assert!(list_images(&input, &opts()).unwrap().is_empty(), "{raw}");
@@ -1101,8 +1241,8 @@ fn hidden_and_shared_clips_keep_original_image_indices_and_restore_state() {
         list_images(&result.output, &opts()).unwrap()[0].rect,
         TARGET,
     );
-    // Un clip en la raíz no puede trasladarse desde un q interior.
-    let root = Fixture::new(&[b"10 20 100 50 re W n ".as_slice(), DRAW].concat()).bytes();
+    // Un clip que recorta en la raíz no puede trasladarse desde un q interior.
+    let root = Fixture::new(&[b"10 20 90 40 re W n ".as_slice(), DRAW].concat()).bytes();
     assert!(list_images(&root, &opts()).unwrap().is_empty());
     assert_eq!(
         single(&root, OLD, Some(TARGET)).report.edits[0].status,

@@ -4,6 +4,9 @@ use super::{geometry::Affine, Failure, Rect};
 #[derive(Clone, Copy)]
 pub(super) enum ImageClip {
     Unclipped,
+    // Clip compartido que no recorta la imagen. Sólo el Do se transforma;
+    // el destino también debe quedar completamente dentro del clip.
+    Contained(Rect),
     Shared,
     Group {
         visible: Option<Rect>,
@@ -12,9 +15,20 @@ pub(super) enum ImageClip {
     },
 }
 
+impl ImageClip {
+    pub fn visible(self, ctm: Affine) -> Option<Rect> {
+        match self {
+            Self::Unclipped | Self::Contained(_) => Some(ctm.bounds()),
+            Self::Group { visible, .. } => visible,
+            Self::Shared => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ActiveClip {
     bounds: Option<Rect>,
+    rectangular: bool,
     // Grupo que estableció el primer clip aún activo; None significa raíz.
     owner: Option<usize>,
 }
@@ -98,7 +112,13 @@ impl Tracker {
                 insert: self.groups[id].insert,
                 ctm: self.groups[id].ctm,
             },
-            _ => ImageClip::Shared,
+            _ => match active
+                .bounds
+                .filter(|bounds| active.rectangular && bounds.contains(image))
+            {
+                Some(bounds) => ImageClip::Contained(bounds),
+                None => ImageClip::Shared,
+            },
         }
     }
 
@@ -113,6 +133,10 @@ impl Tracker {
     pub fn end_path(&mut self, ctm: Affine) -> Result<(), Failure> {
         if self.pending {
             let bounds = self.path.bounds(ctm)?;
+            // Una caja envolvente no basta para probar contención: acepta
+            // sólo un único re con sus lados paralelos a los ejes de página.
+            let [a, b, c, d, _, _] = ctm.0;
+            let rectangular = self.path.rectangle && ((b == 0. && c == 0.) || (a == 0. && d == 0.));
             self.active = Some(match self.active {
                 Some(active) => ActiveClip {
                     bounds: active
@@ -120,10 +144,12 @@ impl Tracker {
                         .zip(bounds)
                         .and_then(|(a, b)| a.intersection(b)),
                     owner: active.owner,
+                    rectangular: active.rectangular && rectangular,
                 },
                 None => ActiveClip {
                     bounds,
                     owner: self.scope,
+                    rectangular,
                 },
             });
         }
@@ -143,6 +169,7 @@ enum Segment {
 #[derive(Default)]
 struct Path {
     segments: Vec<Segment>,
+    rectangle: bool,
     current: Option<Point>,
     start: Option<Point>,
 }
@@ -159,6 +186,7 @@ impl Path {
         if v.len() != arity {
             return Err(Failure::Content);
         }
+        self.rectangle = op == b"re" && self.segments.is_empty();
         match op {
             b"m" | b"l" => {
                 if op == b"l" && self.current.is_none() {
