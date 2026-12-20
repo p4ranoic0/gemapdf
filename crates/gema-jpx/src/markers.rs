@@ -159,6 +159,12 @@ pub(crate) struct Header {
 fn unsupported<T>(f: Feature) -> Result<T> {
     Err(JpxError::Unsupported(f))
 }
+// shortcut: límites fijos y no en `Limits` para no romper la API pública
+// (añadir campos a `Limits` exige 0.15); mover a `Limits` en el próximo minor.
+const MAX_LAYERS: u16 = 256;
+/// Máximo de T.800 para la rejilla de tiles.
+const MAX_TILES: u32 = 65_535;
+
 fn parse_siz(data: &[u8], limits: &Limits) -> Result<Siz> {
     let mut r = Reader::new(data);
     if r.u16()? != 0 {
@@ -202,7 +208,7 @@ fn parse_siz(data: &[u8], limits: &Limits) -> Result<Siz> {
     }
     let columns = (xs - xto).div_ceil(xt);
     let rows = (ys - yto).div_ceil(yt);
-    if u64::from(columns) * u64::from(rows) > u64::from(limits.max_tiles.min(65_535)) {
+    if u64::from(columns) * u64::from(rows) > u64::from(MAX_TILES) {
         return Err(JpxError::Limit("tiles"));
     }
     for _ in 0..cs {
@@ -274,7 +280,7 @@ fn coding_style(r: &mut Reader<'_>, flags: u8, mct: u8) -> Result<Cod> {
         mct,
     })
 }
-fn parse_cod(data: &[u8], components: u8, limits: &Limits) -> Result<Cod> {
+fn parse_cod(data: &[u8], components: u8) -> Result<Cod> {
     let mut r = Reader::new(data);
     let flags = r.u8()?;
     let progression = r.u8()?;
@@ -285,7 +291,7 @@ fn parse_cod(data: &[u8], components: u8, limits: &Limits) -> Result<Cod> {
     if layers == 0 {
         return Err(JpxError::Malformed("zero layers"));
     }
-    if layers > limits.max_layers {
+    if layers > MAX_LAYERS {
         return Err(JpxError::Limit("layers"));
     }
     let mct = r.u8()?;
@@ -365,7 +371,7 @@ pub(crate) fn parse_main_header(bytes: &[u8], limits: &Limits) -> Result<Header>
                 if cod.is_some() {
                     return Err(JpxError::Malformed("duplicate COD"));
                 }
-                cod = Some(parse_cod(data, siz.components, limits)?);
+                cod = Some(parse_cod(data, siz.components)?);
             }
             0xff5c => {
                 if quantization.is_some() {

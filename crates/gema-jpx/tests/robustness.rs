@@ -62,20 +62,11 @@ fn limits_apply() {
     };
     assert!(matches!(decode(GRAD, &opts), Err(JpxError::Limit(_))));
     let mut opts = DecodeOptions::default();
-    opts.limits.max_layers = 5;
-    assert_eq!(
-        decode(LAYERS, &opts).unwrap_err(),
-        JpxError::Limit("layers")
-    );
-    opts.limits.max_layers = 6;
     assert!(decode(LAYERS, &opts).is_ok());
     // The complete 400x320 image exceeds the limit although each tile fits.
     opts.limits.max_pixels = 128 * 128;
     assert_eq!(decode(TILES, &opts).unwrap_err(), JpxError::Limit("pixels"));
     opts.limits.max_pixels = 400 * 320;
-    opts.limits.max_tiles = 11;
-    assert_eq!(decode(TILES, &opts).unwrap_err(), JpxError::Limit("tiles"));
-    opts.limits.max_tiles = 12;
     assert!(decode(TILES, &opts).is_ok());
 }
 

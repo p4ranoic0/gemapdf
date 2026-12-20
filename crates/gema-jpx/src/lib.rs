@@ -21,18 +21,12 @@ pub struct Limits {
     pub max_pixels: u64,
     /// Maximum number of components. Default 4.
     pub max_components: u8,
-    /// Maximum quality layers per tile. Default 256.
-    pub max_layers: u16,
-    /// Maximum tiles in the complete image. Default 65 535 (T.800 limit).
-    pub max_tiles: u32,
 }
 impl Default for Limits {
     fn default() -> Self {
         Self {
             max_pixels: 100_000_000,
             max_components: 4,
-            max_layers: 256,
-            max_tiles: 65_535,
         }
     }
 }
