@@ -1,5 +1,6 @@
 //! Codestream syntax: T.800 (08/2002), Annex A.
 use crate::{Feature, JpxError, Limits};
+use alloc::borrow::Cow;
 use alloc::vec::Vec;
 use core::ops::Range;
 type Result<T> = core::result::Result<T, JpxError>;
@@ -42,11 +43,96 @@ pub(crate) struct Siz {
     pub width: u32,
     pub height: u32,
     pub components: u8,
+    pub x0: u32,
+    pub y0: u32,
+    pub tile_width: u32,
+    pub tile_height: u32,
+    pub tile_x0: u32,
+    pub tile_y0: u32,
+    pub columns: u32,
+    pub rows: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bounds {
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+}
+impl Bounds {
+    pub fn reduced(self, discard: u8) -> Self {
+        let divisor = 1u32 << discard;
+        Self {
+            x0: self.x0.div_ceil(divisor),
+            y0: self.y0.div_ceil(divisor),
+            x1: self.x1.div_ceil(divisor),
+            y1: self.y1.div_ceil(divisor),
+        }
+    }
+    pub fn width(self) -> usize {
+        (self.x1 - self.x0) as usize
+    }
+    pub fn height(self) -> usize {
+        (self.y1 - self.y0) as usize
+    }
+}
+impl Siz {
+    pub fn bounds(&self) -> Bounds {
+        Bounds {
+            x0: self.x0,
+            y0: self.y0,
+            x1: self.x0 + self.width,
+            y1: self.y0 + self.height,
+        }
+    }
+    fn tile_bounds(&self, index: u32) -> Bounds {
+        let image = self.bounds();
+        let x =
+            u64::from(self.tile_x0) + u64::from(index % self.columns) * u64::from(self.tile_width);
+        let y =
+            u64::from(self.tile_y0) + u64::from(index / self.columns) * u64::from(self.tile_height);
+        Bounds {
+            x0: (x as u32).max(image.x0),
+            y0: (y as u32).max(image.y0),
+            x1: (x + u64::from(self.tile_width)).min(u64::from(image.x1)) as u32,
+            y1: (y + u64::from(self.tile_height)).min(u64::from(image.y1)) as u32,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Tile {
+    pub bounds: Bounds,
+    pub parts: Vec<Range<usize>>,
+    declared_parts: Option<u8>,
+}
+impl Tile {
+    pub fn data<'a>(&self, raw: &'a [u8]) -> Result<Cow<'a, [u8]>> {
+        if let [part] = self.parts.as_slice() {
+            return raw
+                .get(part.clone())
+                .map(Cow::Borrowed)
+                .ok_or(JpxError::Truncated);
+        }
+        let len = self.parts.iter().try_fold(0usize, |n, r| {
+            n.checked_add(r.len()).ok_or(JpxError::Limit("tile data"))
+        })?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(len)
+            .map_err(|_| JpxError::Limit("tile data allocation"))?;
+        for part in &self.parts {
+            data.extend_from_slice(raw.get(part.clone()).ok_or(JpxError::Truncated)?);
+        }
+        Ok(Cow::Owned(data))
+    }
 }
 // Read only by the tests that check the parsed header.
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug)]
 pub(crate) struct Cod {
+    pub progression: u8,
+    pub layers: u16,
     pub levels: u8,
     pub block_width: u32,
     pub block_height: u32,
@@ -55,6 +141,7 @@ pub(crate) struct Cod {
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Quantization {
+    pub style: u8,
     pub guard_bits: u8,
     pub steps: Vec<u16>,
 }
@@ -67,7 +154,7 @@ pub(crate) struct Header {
     pub qcd: u8,
     pub component_cod: Vec<Cod>,
     pub component_qcd: Vec<Quantization>,
-    pub tile_body: Range<usize>,
+    pub tiles: Vec<Tile>,
 }
 fn unsupported<T>(f: Feature) -> Result<T> {
     Err(JpxError::Unsupported(f))
@@ -100,7 +187,7 @@ fn parse_siz(data: &[u8], limits: &Limits) -> Result<Siz> {
     if cs > u16::from(limits.max_components) {
         return Err(JpxError::Limit("components"));
     }
-    if cs != 1 && cs != 3 {
+    if cs != 1 && cs < 3 {
         return unsupported(Feature::Components);
     }
     if xt == 0 || yt == 0 {
@@ -113,13 +200,10 @@ fn parse_siz(data: &[u8], limits: &Limits) -> Result<Siz> {
     {
         return Err(JpxError::Malformed("tile origin"));
     }
-    if u64::from(xto) + u64::from(xt) < u64::from(xs)
-        || u64::from(yto) + u64::from(yt) < u64::from(ys)
-    {
-        return unsupported(Feature::Tiles);
-    }
-    if xo != 0 || yo != 0 || xto != 0 || yto != 0 {
-        return unsupported(Feature::Origin);
+    let columns = (xs - xto).div_ceil(xt);
+    let rows = (ys - yto).div_ceil(yt);
+    if u64::from(columns) * u64::from(rows) > u64::from(limits.max_tiles.min(65_535)) {
+        return Err(JpxError::Limit("tiles"));
     }
     for _ in 0..cs {
         if r.u8()? != 7 {
@@ -139,6 +223,14 @@ fn parse_siz(data: &[u8], limits: &Limits) -> Result<Siz> {
         width,
         height,
         components: cs as u8,
+        x0: xo,
+        y0: yo,
+        tile_width: xt,
+        tile_height: yt,
+        tile_x0: xto,
+        tile_y0: yto,
+        columns,
+        rows,
     })
 }
 fn coding_style(r: &mut Reader<'_>, flags: u8, mct: u8) -> Result<Cod> {
@@ -154,14 +246,14 @@ fn coding_style(r: &mut Reader<'_>, flags: u8, mct: u8) -> Result<Cod> {
     }
     let bw = r.u8()?;
     let bh = r.u8()?;
-    if bw != 4 || bh != 4 {
+    if !matches!(bw, 3 | 4) || !matches!(bh, 3 | 4) {
         return unsupported(Feature::CodeBlockSize);
     }
     if r.u8()? != 0 {
         return unsupported(Feature::CodeBlockStyle);
     }
     let wavelet = r.u8()?;
-    if wavelet != 0 {
+    if wavelet > 1 {
         return unsupported(Feature::Wavelet);
     }
     if flags & 1 != 0 {
@@ -173,45 +265,66 @@ fn coding_style(r: &mut Reader<'_>, flags: u8, mct: u8) -> Result<Cod> {
     }
     r.done()?;
     Ok(Cod {
+        progression: 0,
+        layers: 1,
         levels,
-        block_width: 64,
-        block_height: 64,
+        block_width: 1 << (bw + 2),
+        block_height: 1 << (bh + 2),
         wavelet,
         mct,
     })
 }
-fn parse_cod(data: &[u8], components: u8) -> Result<Cod> {
+fn parse_cod(data: &[u8], components: u8, limits: &Limits) -> Result<Cod> {
     let mut r = Reader::new(data);
     let flags = r.u8()?;
-    if r.u8()? != 0 {
+    let progression = r.u8()?;
+    if progression > 4 {
         return unsupported(Feature::Progression);
     }
-    if r.u16()? != 1 {
-        return unsupported(Feature::Layers);
+    let layers = r.u16()?;
+    if layers == 0 {
+        return Err(JpxError::Malformed("zero layers"));
+    }
+    if layers > limits.max_layers {
+        return Err(JpxError::Limit("layers"));
     }
     let mct = r.u8()?;
-    if mct > 1 || (mct == 1 && components != 3) {
+    if mct > 1 || (mct == 1 && components < 3) {
         return unsupported(Feature::Mct);
     }
-    coding_style(&mut r, flags, mct)
+    let mut cod = coding_style(&mut r, flags, mct)?;
+    cod.progression = progression;
+    cod.layers = layers;
+    Ok(cod)
 }
 fn parse_qcd(data: &[u8]) -> Result<Quantization> {
     let mut r = Reader::new(data);
     let sq = r.u8()?;
-    if sq & 31 != 2 {
+    let style = sq & 31;
+    if style != 0 && style != 2 {
         return unsupported(Feature::Quantization);
     }
     let mut steps = Vec::new();
-    if data.len() > 1 + 2 * 16 || data.len() % 2 != 1 {
+    let step_size = if style == 0 { 1 } else { 2 };
+    if data.len() > 1 + step_size * 16 || !(data.len() - 1).is_multiple_of(step_size) {
         return Err(JpxError::Malformed("quantization length"));
     }
     steps
-        .try_reserve_exact((data.len() - 1) / 2)
+        .try_reserve_exact((data.len() - 1) / step_size)
         .map_err(|_| JpxError::Limit("quantization allocation"))?;
     while r.pos < data.len() {
-        steps.push(r.u16()?);
+        steps.push(if style == 0 {
+            let byte = r.u8()?;
+            if byte & 7 != 0 {
+                return Err(JpxError::Malformed("quantization reserved bits"));
+            }
+            u16::from(byte) << 8
+        } else {
+            r.u16()?
+        });
     }
     Ok(Quantization {
+        style,
         guard_bits: sq >> 5,
         steps,
     })
@@ -231,13 +344,19 @@ pub(crate) fn parse_main_header(bytes: &[u8], limits: &Limits) -> Result<Header>
     let siz = parse_siz(segment(&mut r)?, limits)?;
     let mut cod = None;
     let mut quantization = None;
-    let mut coc = [None, None, None];
-    let mut qcc = [None, None, None];
-    let sot;
+    let mut coc = Vec::new();
+    let mut qcc = Vec::new();
+    let components = usize::from(siz.components);
+    coc.try_reserve_exact(components)
+        .map_err(|_| JpxError::Limit("COC allocation"))?;
+    qcc.try_reserve_exact(components)
+        .map_err(|_| JpxError::Limit("QCC allocation"))?;
+    coc.resize_with(components, || None);
+    qcc.resize_with(components, || None);
     loop {
         let marker = r.u16()?;
         if marker == 0xff90 {
-            sot = r.pos - 2;
+            r.pos -= 2;
             break;
         }
         let data = segment(&mut r)?;
@@ -246,7 +365,7 @@ pub(crate) fn parse_main_header(bytes: &[u8], limits: &Limits) -> Result<Header>
                 if cod.is_some() {
                     return Err(JpxError::Malformed("duplicate COD"));
                 }
-                cod = Some(parse_cod(data, siz.components)?);
+                cod = Some(parse_cod(data, siz.components, limits)?);
             }
             0xff5c => {
                 if quantization.is_some() {
@@ -302,44 +421,87 @@ pub(crate) fn parse_main_header(bytes: &[u8], limits: &Limits) -> Result<Header>
         if q.steps.len() != 1 + 3 * usize::from(style.levels) {
             return Err(JpxError::Malformed("QCD/QCC band count"));
         }
+        if (style.wavelet == 1 && q.style != 0) || (style.wavelet == 0 && q.style != 2) {
+            return unsupported(Feature::Quantization);
+        }
+        if cod.mct == 1 && c < 3 && style.wavelet != cod.wavelet {
+            return unsupported(Feature::Mct);
+        }
         component_cod.push(style);
         component_qcd.push(q);
     }
-    let mut t = Reader::new(segment(&mut r)?);
-    if t.data.len() != 8 {
-        return Err(JpxError::Malformed("SOT length"));
+    let mut tiles = Vec::new();
+    let tile_count = siz.columns as usize * siz.rows as usize;
+    tiles
+        .try_reserve_exact(tile_count)
+        .map_err(|_| JpxError::Limit("tiles allocation"))?;
+    for index in 0..tile_count {
+        tiles.push(Tile {
+            bounds: siz.tile_bounds(index as u32),
+            parts: Vec::new(),
+            declared_parts: None,
+        });
     }
-    if t.u16()? != 0 {
-        return unsupported(Feature::Tiles);
-    }
-    let length = usize::try_from(t.u32()?).map_err(|_| JpxError::Limit("tile length"))?;
-    if t.u8()? != 0 || t.u8()? > 1 {
-        return unsupported(Feature::TileParts);
-    }
-    // A single tile-part may use Psot=0 (extends to EOC).
-    let tile_end = if length == 0 {
-        bytes.len().checked_sub(2).ok_or(JpxError::Truncated)?
-    } else {
-        sot.checked_add(length).ok_or(JpxError::Truncated)?
-    };
-    if r.u16()? != 0xff93 {
-        return unsupported(Feature::TileHeader);
-    }
-    if tile_end < r.pos {
-        return Err(JpxError::Malformed("Psot"));
-    }
-    let start = r.pos;
-    r.take(tile_end - r.pos)?;
-    if r.u16()? != 0xffd9 {
-        return Err(JpxError::Malformed("EOC"));
+    loop {
+        let sot = r.pos;
+        match r.u16()? {
+            0xffd9 => break,
+            0xff90 => {}
+            _ => return Err(JpxError::Malformed("SOT/EOC")),
+        }
+        let mut t = Reader::new(segment(&mut r)?);
+        if t.data.len() != 8 {
+            return Err(JpxError::Malformed("SOT length"));
+        }
+        let tile = tiles
+            .get_mut(usize::from(t.u16()?))
+            .ok_or(JpxError::Malformed("tile index"))?;
+        let length = usize::try_from(t.u32()?).map_err(|_| JpxError::Limit("tile length"))?;
+        let part = t.u8()?;
+        let count = t.u8()?;
+        if usize::from(part) != tile.parts.len() {
+            return Err(JpxError::Malformed("tile-part order"));
+        }
+        if count != 0 {
+            if part >= count || tile.declared_parts.is_some_and(|n| n != count) {
+                return Err(JpxError::Malformed("tile-part count"));
+            }
+            tile.declared_parts = Some(count);
+        }
+        let end = if length == 0 {
+            bytes.len().checked_sub(2).ok_or(JpxError::Truncated)?
+        } else {
+            sot.checked_add(length).ok_or(JpxError::Truncated)?
+        };
+        if r.u16()? != 0xff93 {
+            return unsupported(Feature::TileHeader);
+        }
+        if end < r.pos {
+            return Err(JpxError::Malformed("Psot"));
+        }
+        let start = r.pos;
+        r.take(end - start)?;
+        tile.parts
+            .try_reserve(1)
+            .map_err(|_| JpxError::Limit("tile-parts allocation"))?;
+        tile.parts.push(start..end);
     }
     r.done()?;
+    for tile in &tiles {
+        if tile.parts.is_empty()
+            || tile
+                .declared_parts
+                .is_some_and(|n| usize::from(n) != tile.parts.len())
+        {
+            return Err(JpxError::Malformed("missing tile-parts"));
+        }
+    }
     Ok(Header {
         siz,
         cod,
-        qcd: 2,
+        qcd: quantization.style,
         component_cod,
         component_qcd,
-        tile_body: start..tile_end,
+        tiles,
     })
 }

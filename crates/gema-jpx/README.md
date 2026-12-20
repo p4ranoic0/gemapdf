@@ -10,24 +10,40 @@ a guess, so a caller can keep the original image untouched.
 ```rust
 fn decode_samples(jp2: &[u8]) -> Result<Vec<u8>, gema_jpx::JpxError> {
     let image = gema_jpx::decode(jp2, &gema_jpx::DecodeOptions::default())?;
-    // image.width, image.height, image.components (1 or 3)
+    // image.width, image.height, image.components (1, 3 or 4)
     Ok(image.samples) // interleaved u8
 }
 ```
 
 `DecodeOptions::discard_levels` decodes at a reduced resolution
-(`ceil(w / 2^n)` × `ceil(h / 2^n)`) by skipping the finest wavelet levels, and
-`Limits` caps pixels and components before anything large is allocated.
+(each absolute bound rounded up after division by `2^n`) by skipping the
+finest wavelet levels, and
+`Limits` caps pixels, components and quality layers before anything large is
+allocated (by default: 100 million pixels for the whole image, four components,
+256 layers and 65,535 tiles). Tile working buffers are released between tiles.
 
 ## Profile
 
-Decoded: JP2 boxes or a raw codestream; one or three unsigned 8-bit components
-without subsampling; one tile; one quality layer; LRCP progression; maximal
-precincts; 64×64 code-blocks, code-block style 0; irreversible 9/7 wavelet with
-expounded scalar quantization; no ROI, SOP or EPH; ICT when there are three
-components. Rejected with a specific `Feature`: the reversible 5/3 wavelet,
-tiling, several layers, other progressions, precincts, code-block styles, ROI,
-SOP/EPH markers, other bit depths and component counts.
+Decoded: JP2 boxes or a raw codestream; one or at least three unsigned 8-bit
+components without subsampling; tile grids with clipped boundaries and ordered
+tile-parts (including final `Psot=0`); multiple quality layers. LRCP, RLCP and
+RPCL support arbitrary tile origins. PCRL and CPRL require tile origins aligned
+to the wavelet resolution grid. Each tile/resolution must have one maximal
+precinct. Code-block dimensions are 32 or 64 per axis, with style 0. Both 9/7
+with scalar-expounded quantization and 5/3 without quantization are supported.
+
+Rejected with a specific `Feature`: more than five decomposition levels,
+reconstruction from an empty lowest resolution, tile-header coding overrides,
+progression changes (POC), multiple precincts, other code-block sizes or styles,
+ROI, SOP/EPH markers, other bit depths and component counts. A tile empty at the
+requested reduction is allowed and contributes no output samples.
+
+MCT, when enabled with three or more components, transforms only the first
+three; additional channels are preserved. The caller interprets the resulting
+samples using the PDF color space; JP2 color boxes are limited to a single
+enumerated RGB, grayscale or CMYK specification, without alpha. Advisory
+unknown-colour, precedence and approximation fields do not alter the samples.
+The transform is ICT for 9/7 or RCT for 5/3, applied independently per tile.
 
 ## Verification
 
@@ -42,7 +58,7 @@ SOP/EPH markers, other bit depths and component counts.
   and the tag-tree decoder is checked against the example of T.800 B.10.2.
 
 `tests/fixtures/make.sh` creates synthetic PNM sources in a temporary directory,
-compresses them with OpenJPEG and deletes the sources; only the `.jp2` files are
+compresses them with OpenJPEG and deletes the sources; only `.jp2`/`.j2k` files are
 versioned. `examples/bench.rs` times decoding over a directory of `.jp2` files.
 
 ## License

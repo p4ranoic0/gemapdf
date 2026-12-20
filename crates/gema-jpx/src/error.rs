@@ -8,29 +8,29 @@ pub enum Feature {
     FileType,
     /// Capabilities (`Rsiz`) beyond Part 1.
     Capabilities,
-    /// More than five wavelet decomposition levels.
+    /// More than five decomposition levels, or reconstruction from an empty lowest resolution.
     DecompositionLevels,
-    /// Code-blocks other than 64×64.
+    /// Code-block dimensions other than 32 or 64 on either axis.
     CodeBlockSize,
     /// Coding or quantization overrides in a tile-part header.
     TileHeader,
-    /// A component count other than 1 or 3.
+    /// A component count of zero or two.
     Components,
     /// Samples that are not unsigned 8-bit.
     BitDepth,
     /// Component subsampling.
     Subsampling,
-    /// More than one tile.
+    /// Unsupported tile configuration (legacy; tile bounds use `Limit`).
     Tiles,
-    /// More than one quality layer.
+    /// Unsupported quality-layer configuration (legacy; layer bounds use `Limit`).
     Layers,
-    /// A progression order other than LRCP.
+    /// An unknown progression, POC, or unaligned spatial progression.
     Progression,
     /// A code-block style other than 0 (bypass, resets, termination, causal or segmentation symbols).
     CodeBlockStyle,
-    /// The reversible 5/3 wavelet.
+    /// A wavelet other than irreversible 9/7 or reversible 5/3.
     Wavelet,
-    /// Quantization other than scalar expounded.
+    /// Quantization outside 9/7 scalar expounded or 5/3 without quantization.
     Quantization,
     /// Region of interest (`RGN`).
     Roi,
@@ -40,7 +40,7 @@ pub enum Feature {
     SopEph,
     /// A multiple-component transform not supported for this image.
     Mct,
-    /// A non-zero image or tile origin.
+    /// Unsupported grid origin (legacy).
     Origin,
     /// A marker segment outside the profile (its code).
     Marker(u16),
@@ -48,7 +48,7 @@ pub enum Feature {
     Colour,
     /// JP2 palette, component-mapping or channel-definition boxes.
     ChannelMapping,
-    /// More than one tile-part.
+    /// Unsupported tile-part configuration (legacy; malformed sequences use `Malformed`).
     TileParts,
 }
 /// Why an image was not decoded. Never a panic: every input ends in `Ok` or one of these.

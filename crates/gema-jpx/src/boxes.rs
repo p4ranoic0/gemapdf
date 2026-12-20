@@ -45,8 +45,10 @@ fn image_header(data: &[u8]) -> Result<(u32, u32, u16)> {
                 if h.u8()? != 7 {
                     return Err(JpxError::Malformed("ihdr compression"));
                 }
-                if h.u8()? != 0 {
-                    return Err(JpxError::Unsupported(Feature::Colour));
+                // UnkC is advisory: the mandatory colr box still specifies
+                // how to interpret the samples (T.800 I.5.3.1).
+                if h.u8()? > 1 {
+                    return Err(JpxError::Malformed("ihdr unknown colour flag"));
                 }
                 if h.u8()? > 1 {
                     return Err(JpxError::Malformed("ihdr IPR"));
@@ -59,15 +61,17 @@ fn image_header(data: &[u8]) -> Result<(u32, u32, u16)> {
                     return Err(JpxError::Unsupported(Feature::Colour));
                 }
                 let mut c = Reader::new(content);
-                // METH 1 (enumerated) and PREC 0; APPROX is only advisory (I.5.3.3) and
-                // real scanners write 1, so any value is accepted.
-                if c.u8()? != 1 || c.u8()? != 0 {
+                // Enumerated colour only. PREC orders alternatives in JPX
+                // (T.801 M.11.7); with a single colr box it cannot change
+                // the choice. APPROX is advisory as well (T.800 I.5.3.3).
+                if c.u8()? != 1 {
                     return Err(JpxError::Unsupported(Feature::Colour));
                 }
                 c.u8()?;
+                c.u8()?;
                 let space = c.u32()?;
                 c.done()?;
-                if space != 16 && space != 17 {
+                if space != 12 && space != 16 && space != 17 {
                     return Err(JpxError::Unsupported(Feature::Colour));
                 }
                 colour = true;

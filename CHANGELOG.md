@@ -3,6 +3,28 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- `gema-compress`: recompress four-component CMYK JPEG 2000 images, including
+  `DeviceCMYK` and `ICCBased` with `/N 4`, using the existing CMYK-to-RGB
+  conversion and writing the matching RGB color space for the output JPEG.
+  Images with `/Decode` overrides remain unchanged.
+- `gema-jpx`: accumulate code-block contributions across quality layers and
+  decode LRCP, RLCP, RPCL, PCRL and CPRL within the single-precinct profile.
+  Apply inverse ICT to only the first three components when MCT is enabled,
+  preserving additional channels such as CMYK black. Quality layers are bounded
+  by `Limits::max_layers` (256 by default); progression changes remain unsupported.
+- `gema-jpx`: accept enumerated CMYK in JP2 colour boxes and advisory unknown-colour
+  and precedence fields when there is a single colour specification.
+- `gema-jpx`: decode tile grids and assemble ordered tile-parts, including a
+  final zero `Psot`. Reconstruct each tile with its own coordinates, reduced
+  bounds and component transform. Support 32/64 code-block dimensions and
+  reversible 5/3 with RCT, alongside 9/7 with ICT. Pixel limits cover the whole
+  image; `Limits::max_tiles` defaults to 65,535. Degenerate reconstruction from
+  an empty lowest resolution and unaligned PCRL/CPRL remain unsupported.
+
 ## 0.14.3 — 2026-12-20
 
 ### Fixed

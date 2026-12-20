@@ -1,4 +1,4 @@
-//! One-layer LRCP packets, T.800 (08/2002) B.9–B.12.
+//! Quality-layer packets with one precinct per resolution, T.800 B.9–B.12.
 use crate::{geometry::Band, markers::Header, tagtree::TagTree, JpxError};
 use alloc::vec::Vec;
 
@@ -85,9 +85,36 @@ fn passes(bits: &mut PacketBits<'_>) -> Result<u8, JpxError> {
     }
     Ok(n)
 }
+struct PacketState {
+    inclusion: TagTree,
+    zeros: TagTree,
+}
+
+fn packet_states(bands: &mut [Band]) -> Result<Vec<PacketState>, JpxError> {
+    let mut states = Vec::new();
+    states
+        .try_reserve_exact(bands.len())
+        .map_err(|_| JpxError::Limit("packet states allocation"))?;
+    for band in bands {
+        for block in &mut band.blocks {
+            block.passes = 0;
+            block.zero_bitplanes = 0;
+            block.lblock = 3;
+            block.data.clear();
+        }
+        states.push(PacketState {
+            inclusion: TagTree::new(band.columns, band.rows)?,
+            zeros: TagTree::new(band.columns, band.rows)?,
+        });
+    }
+    Ok(states)
+}
+
 fn packet(
     data: &[u8],
     bands: &mut [Band],
+    states: &mut [PacketState],
+    layer: u16,
     resolution: u8,
     component: u8,
 ) -> Result<usize, JpxError> {
@@ -104,44 +131,51 @@ fn packet(
         .map_err(|_| JpxError::Limit("packet lengths allocation"))?;
     let mut bits = PacketBits::new(data);
     let present = bits.bit()? != 0;
-    // Only one packet per band and one layer: fresh trees and Lblock=3.
-    for band in bands
+    // B.10.4: trees and Lblock persist across layers. Once included, a
+    // code-block uses a single inclusion bit instead of the tag tree.
+    for (band, state) in bands
         .iter_mut()
-        .filter(|b| b.resolution == resolution && b.component == component)
+        .zip(states)
+        .filter(|(b, _)| b.resolution == resolution && b.component == component)
     {
-        let mut inclusion = TagTree::new(band.columns, band.rows)?;
-        let mut zeros = TagTree::new(band.columns, band.rows)?;
         for (i, block) in band.blocks.iter_mut().enumerate() {
-            block.passes = 0;
-            block.zero_bitplanes = 0;
-            block.data.clear();
-            if !present || !inclusion.decode(i, 1, &mut bits)? {
+            let first = block.passes == 0;
+            let included = present
+                && if first {
+                    state.inclusion.decode(i, layer + 1, &mut bits)?
+                } else {
+                    bits.bit()? != 0
+                };
+            if !included {
                 lengths.push(0);
                 continue;
             }
-            let mut zbp = None;
-            for threshold in 1..=38 {
-                if zeros.decode(i, threshold, &mut bits)? {
-                    zbp = Some((threshold - 1) as u8);
-                    break;
+            if first {
+                let mut zbp = None;
+                for threshold in 1..=38 {
+                    if state.zeros.decode(i, threshold, &mut bits)? {
+                        zbp = Some((threshold - 1) as u8);
+                        break;
+                    }
                 }
+                block.zero_bitplanes = zbp.ok_or(JpxError::Malformed("zero bitplanes"))?;
             }
-            block.zero_bitplanes = zbp.ok_or(JpxError::Malformed("zero bitplanes"))?;
-            block.passes = passes(&mut bits)?;
-            let mut lblock: u8 = 3;
+            let added = passes(&mut bits)?;
+            block.passes = block
+                .passes
+                .checked_add(added)
+                .filter(|&n| n <= 109)
+                .ok_or(JpxError::Malformed("coding passes"))?;
             while bits.bit()? != 0 {
-                lblock += 1;
-                if lblock > 32 {
+                block.lblock += 1;
+                if block.lblock > 32 {
                     return Err(JpxError::Malformed("Lblock"));
                 }
             }
             // B.10.7.1: floor(log2(passes)), e.g. 9 passes add three length bits.
-            let length_bits = lblock + block.passes.ilog2() as u8;
+            let length_bits = block.lblock + added.ilog2() as u8;
             let len = usize::try_from(bits.read(length_bits)?)
                 .map_err(|_| JpxError::Limit("code-block length"))?;
-            if len == 0 {
-                return Err(JpxError::Malformed("empty codeword segment"));
-            }
             lengths.push(len);
         }
     }
@@ -182,25 +216,56 @@ pub(crate) fn read_packets(
     bands: &mut [Band],
 ) -> Result<usize, JpxError> {
     let mut pos = 0usize;
+    let mut states = packet_states(bands)?;
     let max_levels = header
         .component_cod
         .iter()
         .map(|c| c.levels)
         .max()
         .ok_or(JpxError::Malformed("missing components"))?;
-    for resolution in 0..=max_levels {
-        for component in 0..header.siz.components {
-            let cod = header
-                .component_cod
-                .get(usize::from(component))
-                .ok_or(JpxError::Malformed("packet component"))?;
-            if resolution > cod.levels {
-                continue;
+    // Geometry accepts one precinct per tile/resolution and checks alignment
+    // for the spatial orders that merge resolutions. The precinct loop then
+    // disappears; PCRL and CPRL reduce to component, resolution, layer.
+    let order = match header.cod.progression {
+        0 => [0, 1, 2],     // LRCP
+        1 => [1, 0, 2],     // RLCP
+        2 => [1, 2, 0],     // RPCL
+        3 | 4 => [2, 1, 0], // PCRL, CPRL
+        _ => return Err(JpxError::Unsupported(crate::Feature::Progression)),
+    };
+    let sizes = [
+        header.cod.layers,
+        u16::from(max_levels) + 1,
+        u16::from(header.siz.components),
+    ];
+    let mut index = [0u16; 3];
+    for first in 0..sizes[order[0]] {
+        index[order[0]] = first;
+        for second in 0..sizes[order[1]] {
+            index[order[1]] = second;
+            for third in 0..sizes[order[2]] {
+                index[order[2]] = third;
+                let [layer, resolution, component] = index;
+                let (resolution, component) = (resolution as u8, component as u8);
+                let cod = header
+                    .component_cod
+                    .get(usize::from(component))
+                    .ok_or(JpxError::Malformed("packet component"))?;
+                if resolution > cod.levels {
+                    continue;
+                }
+                let data = tile_body.get(pos..).ok_or(JpxError::Truncated)?;
+                pos = pos
+                    .checked_add(packet(
+                        data,
+                        bands,
+                        &mut states,
+                        layer,
+                        resolution,
+                        component,
+                    )?)
+                    .ok_or(JpxError::Limit("packet position"))?;
             }
-            let data = tile_body.get(pos..).ok_or(JpxError::Truncated)?;
-            pos = pos
-                .checked_add(packet(data, bands, resolution, component)?)
-                .ok_or(JpxError::Limit("packet position"))?;
         }
     }
     if pos != tile_body.len() {
@@ -277,7 +342,9 @@ mod tests {
             // Empty packet; present packet with no included block.
             let mut bands = Vec::new();
             for c in 0..3 {
-                bands.extend(crate::geometry::code_blocks(&header, c, 0).unwrap());
+                bands.extend(
+                    crate::geometry::code_blocks(&header, header.siz.bounds(), c, 0).unwrap(),
+                );
             }
             assert_eq!(read_packets(&[byte; 3], &header, &mut bands).unwrap(), 3);
             assert!(bands
@@ -295,9 +362,10 @@ mod tests {
             "1".repeat(29),
             "1".repeat(32)
         ));
-        let mut bands = crate::geometry::code_blocks(&header, 0, 0).unwrap();
+        let mut bands = crate::geometry::code_blocks(&header, header.siz.bounds(), 0, 0).unwrap();
+        let mut states = packet_states(&mut bands).unwrap();
         assert_eq!(
-            packet(&body, &mut bands, 0, 0).unwrap_err(),
+            packet(&body, &mut bands, &mut states, 0, 0, 0).unwrap_err(),
             JpxError::Truncated
         );
         assert!(bands
@@ -305,8 +373,9 @@ mod tests {
             .flat_map(|b| &b.blocks)
             .all(|b| b.data.capacity() == 0));
         let body = packed(&alloc::format!("1110 {}", "1".repeat(30)));
+        let mut states = packet_states(&mut bands).unwrap();
         assert_eq!(
-            packet(&body, &mut bands, 0, 0).unwrap_err(),
+            packet(&body, &mut bands, &mut states, 0, 0, 0).unwrap_err(),
             JpxError::Malformed("Lblock")
         );
     }

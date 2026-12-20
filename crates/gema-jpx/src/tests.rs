@@ -29,6 +29,48 @@ const PROFILE: &[(&[u8], u32, u32, u8, u8)] = &[
         3,
         0,
     ),
+    (
+        include_bytes!("../tests/fixtures/layers.jp2"),
+        257,
+        131,
+        3,
+        5,
+    ),
+    (
+        include_bytes!("../tests/fixtures/rlcp-rgb.jp2"),
+        257,
+        131,
+        3,
+        5,
+    ),
+    (
+        include_bytes!("../tests/fixtures/rlcp-cmyk.j2k"),
+        257,
+        131,
+        4,
+        5,
+    ),
+    (
+        include_bytes!("../tests/fixtures/rpcl-layers.jp2"),
+        257,
+        131,
+        3,
+        5,
+    ),
+    (
+        include_bytes!("../tests/fixtures/pcrl-layers.jp2"),
+        257,
+        131,
+        3,
+        5,
+    ),
+    (
+        include_bytes!("../tests/fixtures/cprl-layers.jp2"),
+        257,
+        131,
+        3,
+        5,
+    ),
 ];
 #[test]
 fn parses_siz_cod_qcd_of_profile_fixtures() {
@@ -52,33 +94,11 @@ fn parses_siz_cod_qcd_of_profile_fixtures() {
 }
 #[test]
 fn out_of_profile_is_unsupported() {
-    for (bytes, feature) in [
-        (
-            include_bytes!("../tests/fixtures/rev53.jp2").as_slice(),
-            Feature::Wavelet,
-        ),
-        (
-            include_bytes!("../tests/fixtures/tiles.jp2").as_slice(),
-            Feature::Tiles,
-        ),
-        (
-            include_bytes!("../tests/fixtures/layers.jp2").as_slice(),
-            Feature::Layers,
-        ),
-        (
-            include_bytes!("../tests/fixtures/rpcl.jp2").as_slice(),
-            Feature::Progression,
-        ),
-        (
-            include_bytes!("../tests/fixtures/sop.jp2").as_slice(),
-            Feature::SopEph,
-        ),
-    ] {
-        assert_eq!(
-            decode(bytes, &DecodeOptions::default()).unwrap_err(),
-            JpxError::Unsupported(feature)
-        );
-    }
+    let bytes = include_bytes!("../tests/fixtures/sop.jp2");
+    assert!(matches!(
+        decode(bytes, &DecodeOptions::default()),
+        Err(JpxError::Unsupported(Feature::SopEph))
+    ));
 }
 #[test]
 fn raw_codestream_and_jp2_both_accepted() {
@@ -137,7 +157,7 @@ fn geometry_matches_dimensions() {
     for &(bytes, w, h, c, levels) in PROFILE {
         let hdr = parse_main_header(codestream(bytes).unwrap(), &Limits::default()).unwrap();
         for comp in 0..c {
-            let bands = code_blocks(&hdr, comp, 0).unwrap();
+            let bands = code_blocks(&hdr, hdr.siz.bounds(), comp, 0).unwrap();
             assert_eq!(bands.len(), 1 + 3 * usize::from(levels));
             let mut total = 0;
             for res in 0..=levels {
@@ -190,7 +210,7 @@ fn geometry_matches_dimensions() {
     for w in [1, 65] {
         hdr.siz.width = w;
         hdr.siz.height = 1;
-        let bands = code_blocks(&hdr, 0, 0).unwrap();
+        let bands = code_blocks(&hdr, hdr.siz.bounds(), 0, 0).unwrap();
         assert_eq!(bands.len(), 16);
         assert!(bands
             .iter()
@@ -211,11 +231,12 @@ fn packets_consume_whole_tile() {
     for &(bytes, _, _, c, levels) in PROFILE {
         let raw = codestream(bytes).unwrap();
         let hdr = parse_main_header(raw, &Limits::default()).unwrap();
-        let body = &raw[hdr.tile_body.clone()];
+        let body = hdr.tiles[0].data(raw).unwrap();
+        let body = body.as_ref();
         for discard in [0, 1, 2, 5].into_iter().filter(|&d| d <= levels) {
             let mut bands = Vec::new();
             for comp in 0..c {
-                bands.extend(code_blocks(&hdr, comp, discard).unwrap());
+                bands.extend(code_blocks(&hdr, hdr.siz.bounds(), comp, discard).unwrap());
             }
             assert_eq!(read_packets(body, &hdr, &mut bands).unwrap(), body.len());
             assert!(bands.iter().flat_map(|b| &b.blocks).any(|b| b.passes > 0));
@@ -240,7 +261,7 @@ fn packets_consume_whole_tile() {
         }
         let mut bands = Vec::new();
         for comp in 0..c {
-            bands.extend(code_blocks(&hdr, comp, 0).unwrap());
+            bands.extend(code_blocks(&hdr, hdr.siz.bounds(), comp, 0).unwrap());
         }
         assert!(read_packets(&body[..body.len() - 1], &hdr, &mut bands).is_err());
         let mut extra = body.to_vec();
@@ -263,4 +284,163 @@ fn colr_approx_field_is_ignored() {
     )
     .unwrap();
     assert_eq!(a.samples, b.samples);
+}
+
+/// Synthetic JP2 wrapper around an OpenJPEG codestream; no colour conversion
+/// or channel mapping. T.800 I.5.3 / T.801 M.11.7 (CMYK EnumCS=12).
+fn colour_wrapper(raw: &[u8], w: u32, h: u32, components: u16, space: u32) -> Vec<u8> {
+    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+    let mut out = boxed(b"jP  ", &[13, 10, 135, 10]);
+    out.extend(boxed(b"ftyp", b"jp2 \0\0\0\0jp2 "));
+    let mut ihdr = h.to_be_bytes().to_vec();
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&components.to_be_bytes());
+    ihdr.extend_from_slice(&[7, 7, 1, 0]); // 8 bits, JPEG 2000, UnkC=1, no IPR.
+    let mut header = boxed(b"ihdr", &ihdr);
+    let mut colr = alloc::vec![1, 2, 1]; // Enumerated, PREC=2, APPROX=1.
+    colr.extend_from_slice(&space.to_be_bytes());
+    header.extend(boxed(b"colr", &colr));
+    out.extend(boxed(b"jp2h", &header));
+    out.extend(boxed(b"jp2c", raw));
+    out
+}
+
+#[test]
+fn colour_metadata_preserves_gray_rgb_and_cmyk_samples() {
+    for (bytes, w, h, components, space) in [
+        (
+            include_bytes!("../tests/fixtures/gray-200x100.jp2").as_slice(),
+            200,
+            100,
+            1,
+            17,
+        ),
+        (
+            include_bytes!("../tests/fixtures/rlcp-rgb.jp2").as_slice(),
+            257,
+            131,
+            3,
+            16,
+        ),
+        (
+            include_bytes!("../tests/fixtures/rlcp-cmyk.j2k").as_slice(),
+            257,
+            131,
+            4,
+            12,
+        ),
+    ] {
+        let raw = codestream(bytes).unwrap();
+        let wrapped = colour_wrapper(raw, w, h, components, space);
+        assert_eq!(codestream(&wrapped).unwrap(), raw);
+        for discard_levels in [0, 1, 2, 5] {
+            let opts = DecodeOptions {
+                discard_levels,
+                ..Default::default()
+            };
+            assert_eq!(
+                decode(&wrapped, &opts).unwrap().samples,
+                decode(raw, &opts).unwrap().samples
+            );
+        }
+    }
+}
+
+#[test]
+fn unsupported_or_invalid_colour_metadata_stays_rejected() {
+    let raw = include_bytes!("../tests/fixtures/rlcp-cmyk.j2k");
+    let unsupported = colour_wrapper(raw, 257, 131, 4, 18); // sYCC is not modelled.
+    assert_eq!(
+        decode(&unsupported, &DecodeOptions::default()).unwrap_err(),
+        JpxError::Unsupported(Feature::Colour)
+    );
+    let mut invalid = colour_wrapper(raw, 257, 131, 4, 12);
+    let ihdr = invalid.windows(4).position(|w| w == b"ihdr").unwrap();
+    invalid[ihdr + 16] = 2;
+    assert_eq!(
+        decode(&invalid, &DecodeOptions::default()).unwrap_err(),
+        JpxError::Malformed("ihdr unknown colour flag")
+    );
+}
+
+#[test]
+fn tiled_parts_have_independent_bounds_and_global_pixel_limit() {
+    let raw = include_bytes!("../tests/fixtures/parts-cmyk.j2k");
+    let header = parse_main_header(raw, &Limits::default()).unwrap();
+    assert_eq!((header.siz.columns, header.siz.rows), (4, 3));
+    assert_eq!(header.tiles.len(), 12);
+    for tile in &header.tiles {
+        assert_eq!(tile.parts.len(), 6);
+    }
+    let last = header.tiles.last().unwrap().bounds;
+    assert_eq!((last.x0, last.y0, last.x1, last.y1), (384, 256, 400, 320));
+    let reduced = last.reduced(5);
+    assert_eq!(
+        (reduced.x0, reduced.y0, reduced.width(), reduced.height()),
+        (12, 8, 1, 2)
+    );
+    let limits = Limits {
+        max_pixels: 16_384,
+        ..Default::default()
+    };
+    assert!(matches!(
+        parse_main_header(raw, &limits),
+        Err(JpxError::Limit("pixels"))
+    ));
+}
+
+#[test]
+fn last_tile_part_may_have_zero_psot_and_unknown_count() {
+    let raw = include_bytes!("../tests/fixtures/parts-cmyk.j2k");
+    let header = parse_main_header(raw, &Limits::default()).unwrap();
+    let mut modified = raw.to_vec();
+    for tile in &header.tiles {
+        for part in &tile.parts {
+            let sot = part.start - 14; // SOT (12 bytes), SOD (2 bytes).
+            assert_eq!(&modified[sot..sot + 2], &[0xff, 0x90]);
+            modified[sot + 11] = 0; // TNsot unknown until the stream ends.
+            if part.end == raw.len() - 2 {
+                modified[sot + 6..sot + 10].fill(0); // Psot=0 in the last part.
+            }
+        }
+    }
+    let expected = decode(raw, &DecodeOptions::default()).unwrap();
+    let got = decode(&modified, &DecodeOptions::default()).unwrap();
+    assert_eq!(got.samples, expected.samples);
+}
+
+#[test]
+fn missing_duplicate_or_invalid_tile_parts_are_rejected() {
+    let raw = include_bytes!("../tests/fixtures/parts-cmyk.j2k");
+    let header = parse_main_header(raw, &Limits::default()).unwrap();
+    let first = header.tiles[0].parts[0].start - 14;
+    let second = header.tiles[0].parts[1].start - 14;
+    for (index, value, expected) in [
+        (first + 10, 1, "tile-part order"),
+        (second + 10, 0, "tile-part order"),
+        (first + 5, 12, "tile index"),
+        (first + 11, 1, "tile-part count"),
+    ] {
+        let mut modified = raw.to_vec();
+        modified[index] = value;
+        assert!(
+            matches!(parse_main_header(&modified, &Limits::default()), Err(JpxError::Malformed(message)) if message == expected)
+        );
+    }
+    let mut missing = raw.to_vec();
+    for part in &header.tiles[0].parts {
+        missing[part.start - 3] = 7;
+    }
+    assert!(matches!(
+        parse_main_header(&missing, &Limits::default()),
+        Err(JpxError::Malformed("missing tile-parts"))
+    ));
+    let mut early_zero = raw.to_vec();
+    early_zero[first + 6..first + 10].fill(0);
+    assert!(parse_main_header(&early_zero, &Limits::default()).is_err());
 }

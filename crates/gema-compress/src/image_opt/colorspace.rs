@@ -246,7 +246,11 @@ fn cmyk_to_rgb(c: u8, m: u8, y: u8, k: u8) -> [u8; 3] {
 }
 
 /// Expande un buffer de muestras CMYK (`n*4` bytes) a un `RgbImage`.
-fn cmyk_buffer_to_rgb(width: u32, height: u32, data: &[u8]) -> Option<image::DynamicImage> {
+pub(crate) fn cmyk_buffer_to_rgb(
+    width: u32,
+    height: u32,
+    data: &[u8],
+) -> Option<image::DynamicImage> {
     let px = (width as usize).checked_mul(height as usize)?;
     let mut rgb = Vec::with_capacity(px.checked_mul(3)?);
     for chunk in data.chunks_exact(4) {

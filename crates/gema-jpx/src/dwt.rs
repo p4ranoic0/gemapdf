@@ -1,6 +1,6 @@
-//! Irreversible 9/7 inverse wavelet transform, T.800 (08/2002) F.3.8.2, by lifting,
-//! with whole-sample symmetric extension (F.3.7). Zero origin: low-pass samples sit
-//! at even positions.
+//! Inverse 9/7 and reversible 5/3 lifting, T.800 F.3.8, with
+//! whole-sample symmetric extension and absolute tile-component parity.
+use crate::markers::Bounds;
 use alloc::vec::Vec;
 
 const ALPHA: f32 = -1.586_134_3;
@@ -27,47 +27,53 @@ fn lift(x: &mut [f32], parity: usize, coeff: f32) {
     }
 }
 
-/// 1D_SR on an interleaved signal (even = low-pass, odd = high-pass).
-fn synthesize(x: &mut [f32]) {
+/// 1D_SR on an interleaved signal; `low` is the local parity of global even samples.
+fn synthesize(x: &mut [f32], low: usize, wavelet: u8) {
+    if wavelet == 1 {
+        synthesize_rows(x, x.len(), 1, low, wavelet);
+        return;
+    }
     if x.len() < 2 {
         return;
     }
-    for pair in x.chunks_mut(2) {
-        pair[0] *= K;
-        if let Some(h) = pair.get_mut(1) {
-            *h *= 1.0 / K;
-        }
+    for (i, value) in x.iter_mut().enumerate() {
+        *value *= if i % 2 == low { K } else { 1.0 / K };
     }
-    lift(x, 0, DELTA);
-    lift(x, 1, GAMMA);
-    lift(x, 0, BETA);
-    lift(x, 1, ALPHA);
+    lift(x, low, DELTA);
+    lift(x, 1 - low, GAMMA);
+    lift(x, low, BETA);
+    lift(x, 1 - low, ALPHA);
 }
 
 /// 2D_SR of one level on the top-left `w`×`h` region of `plane` (row stride
-/// `stride`), whose low-pass half occupies the top-left `ceil(w/2)`×`ceil(h/2)`
+/// `stride`), with low-pass dimensions derived from the reduced absolute bounds
 /// (Mallat layout: HL right, LH below, HH bottom-right).
 pub(crate) fn synthesize_level(
     plane: &mut [f32],
     stride: usize,
-    w: usize,
-    h: usize,
+    bounds: Bounds,
+    wavelet: u8,
     tmp: &mut Vec<f32>,
 ) {
-    let low_w = w.div_ceil(2);
-    let low_h = h.div_ceil(2);
+    let (w, h) = (bounds.width(), bounds.height());
+    if w == 0 || h == 0 {
+        return;
+    }
+    let low_bounds = bounds.reduced(1);
+    let (low_w, low_h) = (low_bounds.width(), low_bounds.height());
+    let (px, py) = ((bounds.x0 & 1) as usize, (bounds.y0 & 1) as usize);
     tmp.clear();
     tmp.resize(w.max(h), 0.0);
     for y in 0..h {
         let row = &mut plane[y * stride..y * stride + w];
         for i in 0..w {
-            tmp[i] = if i % 2 == 0 {
+            tmp[i] = if i % 2 == px {
                 row[i / 2]
             } else {
                 row[low_w + i / 2]
             };
         }
-        synthesize(&mut tmp[..w]);
+        synthesize(&mut tmp[..w], px, wavelet);
         row.copy_from_slice(&tmp[..w]);
     }
     // Columns in strips: the lifting runs on whole rows of the strip, so memory is
@@ -79,11 +85,11 @@ pub(crate) fn synthesize_level(
         tmp.clear();
         tmp.resize(h * sw, 0.0);
         for i in 0..h {
-            let src = if i % 2 == 0 { i / 2 } else { low_h + i / 2 };
+            let src = if i % 2 == py { i / 2 } else { low_h + i / 2 };
             tmp[i * sw..(i + 1) * sw]
                 .copy_from_slice(&plane[src * stride + x0..src * stride + x0 + sw]);
         }
-        synthesize_rows(tmp, h, sw);
+        synthesize_rows(tmp, h, sw, py, wavelet);
         for i in 0..h {
             plane[i * stride + x0..i * stride + x0 + sw]
                 .copy_from_slice(&tmp[i * sw..(i + 1) * sw]);
@@ -93,7 +99,13 @@ pub(crate) fn synthesize_level(
 }
 
 /// 1D_SR applied down the rows of an `n`×`width` block: every column is one signal.
-fn synthesize_rows(t: &mut [f32], n: usize, width: usize) {
+fn synthesize_rows(t: &mut [f32], n: usize, width: usize, low: usize, wavelet: u8) {
+    if wavelet == 1 && n == 1 && low == 1 {
+        for v in t {
+            *v = (*v as i64 / 2) as f32;
+        }
+        return;
+    }
     if n < 2 {
         return;
     }
@@ -102,13 +114,37 @@ fn synthesize_rows(t: &mut [f32], n: usize, width: usize) {
         let i = if i < 0 { -i } else { i };
         (if i > last { 2 * last - i } else { i }).clamp(0, last) as usize
     };
+    if wavelet == 1 {
+        // Inverse update on low samples, then inverse prediction on high.
+        // Euclidean division gives the normative floor for negative values.
+        for parity in [low, 1 - low] {
+            for i in (parity..n).step_by(2) {
+                let (a, b) = (reflect(i as isize - 1), reflect(i as isize + 1));
+                for x in 0..width {
+                    let sum = t[a * width + x] as i64 + t[b * width + x] as i64;
+                    let value = t[i * width + x] as i64;
+                    t[i * width + x] = if parity == low {
+                        value - (sum + 2).div_euclid(4)
+                    } else {
+                        value + sum.div_euclid(2)
+                    } as f32;
+                }
+            }
+        }
+        return;
+    }
     for i in 0..n {
-        let k = if i % 2 == 0 { K } else { 1.0 / K };
+        let k = if i % 2 == low { K } else { 1.0 / K };
         for v in &mut t[i * width..(i + 1) * width] {
             *v *= k;
         }
     }
-    for (parity, coeff) in [(0, DELTA), (1, GAMMA), (0, BETA), (1, ALPHA)] {
+    for (parity, coeff) in [
+        (low, DELTA),
+        (1 - low, GAMMA),
+        (low, BETA),
+        (1 - low, ALPHA),
+    ] {
         let mut i = parity;
         while i < n {
             let (a, b) = (reflect(i as isize - 1), reflect(i as isize + 1));
@@ -128,6 +164,17 @@ pub(crate) fn inverse_ict(y: &mut [f32], cb: &mut [f32], cr: &mut [f32]) {
         *y = l + 1.402 * v;
         *cb = l - 0.344_13 * u - 0.714_14 * v;
         *cr = l + 1.772 * u;
+    }
+}
+
+/// Inverse reversible component transform (RCT), T.800 G.2.
+pub(crate) fn inverse_rct(y: &mut [f32], cb: &mut [f32], cr: &mut [f32]) {
+    for ((y, cb), cr) in y.iter_mut().zip(cb.iter_mut()).zip(cr.iter_mut()) {
+        let (l, u, v) = (*y as i64, *cb as i64, *cr as i64);
+        let g = l - (u + v).div_euclid(4);
+        *y = (v + g) as f32;
+        *cb = g as f32;
+        *cr = (u + g) as f32;
     }
 }
 
@@ -171,7 +218,7 @@ mod tests {
             let signal: Vec<f32> = (0..n).map(|i| ((i * 37 + 11) % 97) as f32 - 40.0).collect();
             let mut x = signal.clone();
             analyze(&mut x);
-            synthesize(&mut x);
+            synthesize(&mut x, 0, 0);
             for (a, b) in signal.iter().zip(&x) {
                 assert!((a - b).abs() < 1e-3, "n={n}: {a} vs {b}");
             }

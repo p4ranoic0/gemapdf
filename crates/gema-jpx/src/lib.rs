@@ -17,23 +17,30 @@ pub use error::{Feature, JpxError};
 /// Bounds checked before large allocations.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// Maximum output pixels (width × height after discarding levels). Default 100 000 000.
+    /// Maximum pixels in the complete image, not per tile. Default 100 000 000.
     pub max_pixels: u64,
     /// Maximum number of components. Default 4.
     pub max_components: u8,
+    /// Maximum quality layers per tile. Default 256.
+    pub max_layers: u16,
+    /// Maximum tiles in the complete image. Default 65 535 (T.800 limit).
+    pub max_tiles: u32,
 }
 impl Default for Limits {
     fn default() -> Self {
         Self {
             max_pixels: 100_000_000,
             max_components: 4,
+            max_layers: 256,
+            max_tiles: 65_535,
         }
     }
 }
 /// How to decode.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DecodeOptions {
-    /// Finest wavelet levels to skip: the output is `ceil(w / 2^n)` × `ceil(h / 2^n)`.
+    /// Finest wavelet levels to skip. Each output bound is `ceil(bound / 2^n)`;
+    /// at origin zero this gives `ceil(w / 2^n)` × `ceil(h / 2^n)`.
     /// More levels than the codestream has is [`Feature::DiscardLevels`].
     pub discard_levels: u8,
     /// Bounds on the output and the header.
@@ -46,7 +53,7 @@ pub struct Image {
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
-    /// 1 (gray) or 3 (RGB).
+    /// 1 (gray), 3 (RGB), or more raw channels (e.g. 4 for CMYK in a PDF).
     pub components: u8,
     /// `width × height × components` samples, row-major and interleaved.
     pub samples: Vec<u8>,
@@ -55,26 +62,76 @@ pub struct Image {
 pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Image, JpxError> {
     let raw = boxes::codestream(bytes)?;
     let header = markers::parse_main_header(raw, &opts.limits)?;
-    let mut bands = Vec::new();
-    for component in 0..header.siz.components {
-        let component_bands = geometry::code_blocks(&header, component, opts.discard_levels)?;
-        bands
-            .try_reserve(component_bands.len())
-            .map_err(|_| JpxError::Limit("band allocation"))?;
-        bands.extend(component_bands);
+    if header
+        .component_cod
+        .iter()
+        .any(|c| opts.discard_levels > c.levels)
+    {
+        return Err(JpxError::Unsupported(Feature::DiscardLevels));
     }
-    let body = raw
-        .get(header.tile_body.clone())
-        .ok_or(JpxError::Truncated)?;
-    tier2::read_packets(body, &header, &mut bands)?;
-
-    let d = u32::from(opts.discard_levels);
-    let width = header.siz.width.div_ceil(1 << d);
-    let height = header.siz.height.div_ceil(1 << d);
+    let output = header.siz.bounds().reduced(opts.discard_levels);
+    let (width, height) = (output.width() as u32, output.height() as u32);
     let pixels = u64::from(width) * u64::from(height);
     if pixels > opts.limits.max_pixels {
         return Err(JpxError::Limit("pixels"));
     }
+    let components = header.siz.components;
+    let len = usize::try_from(pixels)
+        .ok()
+        .and_then(|n| n.checked_mul(usize::from(components)))
+        .ok_or(JpxError::Limit("output allocation"))?;
+    let mut samples = Vec::new();
+    samples
+        .try_reserve_exact(len)
+        .map_err(|_| JpxError::Limit("output allocation"))?;
+    samples.resize(len, 0);
+    // Only one tile's bands, concatenated packets and component planes are live
+    // at a time. The output and pixel limit always cover the entire image.
+    for tile in &header.tiles {
+        let mut bands = Vec::new();
+        for component in 0..components {
+            let component_bands =
+                geometry::code_blocks(&header, tile.bounds, component, opts.discard_levels)?;
+            bands
+                .try_reserve(component_bands.len())
+                .map_err(|_| JpxError::Limit("band allocation"))?;
+            bands.extend(component_bands);
+        }
+        let body = tile.data(raw)?;
+        tier2::read_packets(&body, &header, &mut bands)?;
+        let reduced = tile.bounds.reduced(opts.discard_levels);
+        let planes = decode_tile(&header, tile.bounds, &bands, opts.discard_levels)?;
+        let channels = usize::from(components);
+        for y in 0..reduced.height() {
+            let dst_y = (reduced.y0 - output.y0) as usize + y;
+            for x in 0..reduced.width() {
+                let dst_x = (reduced.x0 - output.x0) as usize + x;
+                let dst = (dst_y * output.width() + dst_x) * channels;
+                for (c, plane) in planes.iter().enumerate() {
+                    let v = plane[y * reduced.width() + x] + 128.0;
+                    let rounded = if v >= 0.0 { v + 0.5 } else { v - 0.5 } as i32;
+                    samples[dst + c] = rounded.clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+    Ok(Image {
+        width,
+        height,
+        components,
+        samples,
+    })
+}
+
+fn decode_tile(
+    header: &markers::Header,
+    tile: markers::Bounds,
+    bands: &[geometry::Band],
+    discard: u8,
+) -> Result<Vec<Vec<f32>>, JpxError> {
+    let reduced = tile.reduced(discard);
+    let (width, height) = (reduced.width() as u32, reduced.height() as u32);
+    let d = u32::from(discard);
     let (w, h) = (width as usize, height as usize);
     let mut planes: Vec<Vec<f32>> = Vec::new();
     let mut tmp = Vec::new();
@@ -94,8 +151,8 @@ pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Image, JpxError> {
         let size = |r: u32| {
             let s = levels - r;
             (
-                header.siz.width.div_ceil(1 << s) as usize,
-                header.siz.height.div_ceil(1 << s) as usize,
+                tile.reduced(s as u8).width(),
+                tile.reduced(s as u8).height(),
             )
         };
         let mut plane = Vec::new();
@@ -150,47 +207,40 @@ pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Image, JpxError> {
                     &mut values,
                 )?;
                 for y in 0..bh {
-                    let row = (oy + block.y0 as usize + y) * w + ox + block.x0 as usize;
+                    let row = (oy + (block.y0 - band.y0) as usize + y) * w
+                        + ox
+                        + (block.x0 - band.x0) as usize;
                     let dst = plane
                         .get_mut(row..row + bw)
                         .ok_or(JpxError::Malformed("code-block outside band"))?;
                     for (out, v) in dst.iter_mut().zip(&values[y * bw..(y + 1) * bw]) {
-                        *out = *v as f32 * delta;
+                        *out = if cod.wavelet == 1 {
+                            (v / 2) as f32
+                        } else {
+                            *v as f32 * delta
+                        };
                     }
                 }
             }
         }
         for r in 1..=target {
-            let (rw, rh) = size(r);
-            dwt::synthesize_level(&mut plane, w, rw, rh, &mut tmp);
+            let bounds = tile.reduced((levels - r) as u8);
+            dwt::synthesize_level(&mut plane, w, bounds, cod.wavelet, &mut tmp);
         }
         planes.push(plane);
     }
     if header.cod.mct == 1 {
-        if let [y, cb, cr] = planes.as_mut_slice() {
-            dwt::inverse_ict(y, cb, cr);
+        if let [y, cb, cr, ..] = planes.as_mut_slice() {
+            if header.cod.wavelet == 1 {
+                dwt::inverse_rct(y, cb, cr);
+            } else {
+                dwt::inverse_ict(y, cb, cr);
+            }
         } else {
             return Err(JpxError::Unsupported(Feature::Mct));
         }
     }
-    let components = header.siz.components;
-    let mut samples = Vec::new();
-    samples
-        .try_reserve_exact(w * h * usize::from(components))
-        .map_err(|_| JpxError::Limit("output allocation"))?;
-    for i in 0..w * h {
-        for plane in &planes {
-            let v = plane.get(i).copied().unwrap_or(0.0) + 128.0;
-            let rounded = if v >= 0.0 { v + 0.5 } else { v - 0.5 } as i32;
-            samples.push(rounded.clamp(0, 255) as u8);
-        }
-    }
-    Ok(Image {
-        width,
-        height,
-        components,
-        samples,
-    })
+    Ok(planes)
 }
 
 /// 2^e as f32 for the exponents a quantization step can produce.

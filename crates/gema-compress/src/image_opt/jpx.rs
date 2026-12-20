@@ -2,10 +2,12 @@
 //!
 //! Sólo se decodifica cuando el diccionario PDF no cambia nada de lo que dice
 //! el codestream: sin `/Decode`, sin alfa en el codestream (`/SMaskInData`), con
-//! un espacio de color ausente, RGB, gris o ICC del mismo número de componentes,
+//! un espacio de color ausente, RGB, gris, CMYK o ICC del mismo número de componentes,
 //! y con `/Width` y `/Height` iguales a los del codestream. Lo demás, igual que lo
 //! que `gema-jpx` no soporta, se conserva intacto con el motivo `jpx`.
 use lopdf::{Document, Object, Stream};
+
+use super::colorspace::cmyk_buffer_to_rgb;
 
 pub(crate) enum Jpx {
     Decoded {
@@ -20,9 +22,9 @@ pub(crate) enum Jpx {
     },
 }
 
-/// Bytes de trabajo por píxel de `gema-jpx` con tres componentes: un plano
-/// `f32` por componente más la salida intercalada (3·4 + 3), redondeado.
-const WORKING_BYTES_PER_PIXEL: u64 = 16;
+/// Bytes de trabajo por píxel de `gema-jpx` con hasta cuatro componentes: un
+/// plano `f32` por componente más la salida intercalada (4·4 + 4).
+const WORKING_BYTES_PER_PIXEL: u64 = 20;
 
 /// Máximo de niveles de resolución que se descartan al decodificar.
 const MAX_DISCARD: u8 = 5;
@@ -70,6 +72,7 @@ fn expected_components(doc: &Document, stream: &Stream) -> Option<Option<u8>> {
         Object::Name(name) => match name.as_slice() {
             b"DeviceRGB" | b"RGB" => Some(Some(3)),
             b"DeviceGray" | b"G" => Some(Some(1)),
+            b"DeviceCMYK" | b"CMYK" => Some(Some(4)),
             _ => None,
         },
         Object::Array(items) => {
@@ -90,6 +93,7 @@ fn expected_components(doc: &Document, stream: &Stream) -> Option<Option<u8>> {
             match n {
                 1 => Some(Some(1)),
                 3 => Some(Some(3)),
+                4 => Some(Some(4)),
                 _ => None,
             }
         }
@@ -149,6 +153,7 @@ pub(crate) fn decode(
                         .map(image::DynamicImage::ImageLuma8),
                     3 => image::RgbImage::from_raw(w, h, img.samples)
                         .map(image::DynamicImage::ImageRgb8),
+                    4 => cmyk_buffer_to_rgb(w, h, &img.samples),
                     _ => None,
                 };
                 return match image {
