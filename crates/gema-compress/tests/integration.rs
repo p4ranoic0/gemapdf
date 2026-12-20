@@ -124,6 +124,107 @@ fn psnr(a: &image::RgbImage, b: &image::RgbImage) -> f64 {
 }
 
 #[test]
+fn compression_strips_illustrator_piece_info_even_with_metadata_kept() {
+    // Xorshift32 determinista: 256 KiB que Flate no puede reducir al umbral.
+    let mut state = 0x1234_5678u32;
+    let private_data: Vec<u8> = (0..256 * 1024)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect();
+    let content = b"q 0 0 100 100 re f Q\n";
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let private_id = doc.add_object(Stream::new(dictionary! {}, private_data));
+    let piece_info_id = doc.add_object(dictionary! {
+        "Illustrator" => dictionary! {
+            "Private" => dictionary! { "AIPDFPrivateData1" => private_id },
+        },
+    });
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content.to_vec()));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Resources" => dictionary! {}, "PieceInfo" => piece_info_id,
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut input = Vec::new();
+    doc.save_to(&mut input).unwrap();
+    assert!(input.len() >= 256 * 1024);
+    assert_eq!(doc.get_pages().len(), 1);
+    let expected_content = doc.get_page_content(page_id).unwrap();
+
+    // save_modern comprime diccionarios en object streams: comprobar también
+    // los objetos parseados para que una búsqueda en bytes no dé un falso OK.
+    fn assert_no_private_keys(obj: &Object) {
+        let dict = match obj {
+            Object::Dictionary(dict) => dict,
+            Object::Stream(stream) => &stream.dict,
+            Object::Array(items) => {
+                for item in items {
+                    assert_no_private_keys(item);
+                }
+                return;
+            }
+            _ => return,
+        };
+        for (key, value) in dict.iter() {
+            assert_ne!(key.as_slice(), b"PieceInfo", "quedó /PieceInfo");
+            assert!(
+                !key.starts_with(b"AIPDFPrivateData"),
+                "quedaron datos privados de Illustrator"
+            );
+            assert_no_private_keys(value);
+        }
+    }
+
+    for remove_metadata in [false, true] {
+        let result = compress(
+            &input,
+            &CompressOptions {
+                remove_metadata,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let output = Document::load_mem(&result.output).unwrap();
+        for obj in output.objects.values() {
+            assert_no_private_keys(obj);
+        }
+        for marker in [b"PieceInfo".as_slice(), b"AIPDFPrivateData"] {
+            assert!(!result.output.windows(marker.len()).any(|w| w == marker));
+        }
+        assert!(
+            result.output.len() < 50_000,
+            "salida demasiado grande: {} bytes",
+            result.output.len()
+        );
+        let pages = output.get_pages();
+        assert_eq!(pages.len(), doc.get_pages().len());
+        assert_eq!(result.report.pages, 1);
+        assert_eq!(
+            output.get_page_content(pages[&1]).unwrap(),
+            expected_content
+        );
+        eprintln!(
+            "PieceInfo (remove_metadata={remove_metadata}): {} → {} bytes",
+            input.len(),
+            result.output.len()
+        );
+    }
+}
+
+#[test]
 fn corpus_outputs_reparse_and_shrink() {
     for side in [400u32, 800, 1200] {
         let input = photo_pdf(side, 95);

@@ -3,6 +3,16 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- `gema-compress`: always remove application-private `/PieceInfo` data from
+  the catalog, pages, page-tree nodes and stream dictionaries. Embedded
+  Illustrator source data left unreferenced is removed by the existing
+  cleanup, reducing file size without changing page content, even when
+  metadata removal is disabled.
+
 ## 0.14.2 — 2026-12-16
 
 ### Fixed

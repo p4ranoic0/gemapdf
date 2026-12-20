@@ -10,6 +10,32 @@ pub fn strip_metadata(doc: &mut Document) {
     doc.trailer.remove(b"Info");
 }
 
+/// Quita /PieceInfo (datos privados de aplicación) del catálogo, páginas,
+/// nodos /Pages y diccionarios de streams. Devuelve las claves eliminadas;
+/// los objetos huérfanos los elimina el `prune_objects` del cleanup habitual.
+pub fn strip_piece_info(doc: &mut Document) -> usize {
+    let mut removed = 0;
+    if let Ok(catalog) = doc.catalog_mut() {
+        removed += usize::from(catalog.remove(b"PieceInfo").is_some());
+    }
+    for obj in doc.objects.values_mut() {
+        let dict = match obj {
+            Object::Dictionary(dict)
+                if matches!(
+                    dict.get(b"Type").and_then(Object::as_name).ok(),
+                    Some(b"Page" | b"Pages")
+                ) =>
+            {
+                dict
+            }
+            Object::Stream(stream) => &mut stream.dict,
+            _ => continue,
+        };
+        removed += usize::from(dict.remove(b"PieceInfo").is_some());
+    }
+    removed
+}
+
 /// Estampa la marca gemaPDF: `/Info` (Producer + Creator) y un `/Metadata` XMP
 /// mínimo en el catálogo. Debe llamarse DESPUÉS de `cleanup_and_compress` para
 /// que el stream XMP no se recomprima (los lectores XMP esperan texto plano).
@@ -472,6 +498,47 @@ pub fn serialize(doc: &mut Document) -> Result<Vec<u8>, GemaError> {
 mod tests {
     use super::*;
     use lopdf::{dictionary, Document, Object, Stream};
+
+    #[test]
+    fn strip_piece_info_covers_catalog_pages_and_all_streams() {
+        let mut doc = doc_with_uncompressed_content();
+        doc.catalog_mut().unwrap().set("PieceInfo", Object::Null);
+        for obj in doc.objects.values_mut() {
+            match obj {
+                Object::Dictionary(dict)
+                    if matches!(
+                        dict.get(b"Type").and_then(Object::as_name).ok(),
+                        Some(b"Page" | b"Pages")
+                    ) =>
+                {
+                    dict.set("PieceInfo", Object::Null);
+                }
+                Object::Stream(stream) => stream.dict.set("PieceInfo", Object::Null),
+                _ => {}
+            }
+        }
+        for subtype in ["Form", "Image"] {
+            doc.add_object(Stream::new(
+                dictionary! { "Subtype" => subtype, "PieceInfo" => Object::Null },
+                Vec::new(),
+            ));
+        }
+        let unrelated_id = doc.add_object(dictionary! { "PieceInfo" => Object::Null });
+
+        assert_eq!(strip_piece_info(&mut doc), 6);
+        for (&id, obj) in &doc.objects {
+            if id == unrelated_id {
+                assert!(obj.as_dict().unwrap().has(b"PieceInfo"));
+                continue;
+            }
+            match obj {
+                Object::Dictionary(dict) => assert!(!dict.has(b"PieceInfo")),
+                Object::Stream(stream) => assert!(!stream.dict.has(b"PieceInfo")),
+                _ => {}
+            }
+        }
+        assert_eq!(strip_piece_info(&mut doc), 0);
+    }
 
     fn doc_with_uncompressed_content() -> Document {
         let mut doc = Document::with_version("1.5");

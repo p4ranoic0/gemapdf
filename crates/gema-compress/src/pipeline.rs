@@ -399,6 +399,7 @@ pub fn compress_with_control(
     if opts.remove_metadata {
         crate::rewrite::strip_metadata(&mut doc);
     }
+    crate::rewrite::strip_piece_info(&mut doc);
     let dedupe_stats = if opts.dedupe_images {
         crate::rewrite::dedupe_images(&mut doc, &preserve, &smask_ids)
     } else {
