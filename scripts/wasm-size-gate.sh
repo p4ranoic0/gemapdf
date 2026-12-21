@@ -113,10 +113,15 @@
 #             Artefactos con --out-name propio. Techos bajados a lo medido tras el bump,
 #             por decisión de HG (2026-12-20). Medido en macOS.
 #
+#   0.14.7    censura sin rasterizar en páginas de puro texto               1898759  +49036  743743 +18349
+#             edit: 1030346 (+49939) / 413356 gzip-9; compress sin cambio (1506564).
+#             techos subidos por decisión de HG (2026-12-20): el sitio deja de convertir en
+#             JPEG las páginas censuradas que sólo tienen texto (6 de 8 PDFs del corpus). Medido en macOS.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1849723}"
+CEILING="${1:-1898759}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 for variant in full compress edit; do
@@ -134,7 +139,7 @@ for variant in full compress edit; do
       build_args=(--target web -- --no-default-features --features compress)
       ;;
     edit)
-      ceiling=980407
+      ceiling=1030346
       out_dir=pkg-edit
       out_name=gema_wasm_edit
       build_args=(--target web -- --no-default-features --features edit)
