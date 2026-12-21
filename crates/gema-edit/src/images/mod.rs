@@ -1,8 +1,8 @@
 //! Edición de invocaciones de imágenes sin recodificar sus streams.
 mod clipping;
 mod content;
-mod geometry;
-mod parser;
+pub(crate) mod geometry;
+pub(crate) mod parser;
 mod resources;
 #[cfg(test)]
 mod tests;
@@ -19,7 +19,7 @@ use parser::Invocation;
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug)]
-enum Failure {
+pub(crate) enum Failure {
     Content,
     Budget(LimitKind),
 }

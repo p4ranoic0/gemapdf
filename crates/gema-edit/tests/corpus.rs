@@ -574,3 +574,40 @@ fn corpus_arrange_pages_reversed() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn corpus_redact_text_regions() {
+    for path in corpus_pdfs() {
+        let input = std::fs::read(&path).unwrap();
+        let doc = Document::load_mem(&input).unwrap();
+        let region = first_page_top_half(&doc);
+        let result = gema_edit::redact_text_regions(&input, &[region]).unwrap();
+        assert_eq!(result.pages.len(), 1);
+        let page = &result.pages[0];
+        assert_eq!(page.page, 0);
+        match page.status {
+            gema_edit::PageRedactionStatus::Redacted => {
+                assert!(page.reasons.is_empty());
+                assert_ne!(result.output, input);
+                assert_eq!(
+                    Document::load_mem(&result.output)
+                        .unwrap()
+                        .get_pages()
+                        .len(),
+                    doc.get_pages().len()
+                );
+            }
+            gema_edit::PageRedactionStatus::NeedsRaster => {
+                assert!(!page.reasons.is_empty());
+                assert_eq!(result.output, input);
+            }
+            _ => panic!("estado desconocido"),
+        }
+        eprintln!(
+            "REDACTION {}: {:?} {:?}",
+            path.file_name().unwrap().to_string_lossy(),
+            page.status,
+            page.reasons
+        );
+    }
+}

@@ -1,6 +1,8 @@
 #![cfg(target_arch = "wasm32")]
 
 use lopdf::{dictionary, Document, Object, Stream};
+#[cfg(feature = "edit")]
+use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_test::*;
 
@@ -244,4 +246,61 @@ fn arrange_pages_rejects_bad_plans() {
         dup.push(&o);
     }
     assert!(gema_wasm::arrange_pages(&two_pages(), dup.into()).is_err());
+}
+
+#[wasm_bindgen_test]
+#[cfg(feature = "edit")]
+fn redact_text_regions_speaks_plain_js() {
+    let input = pdf_with_text(b"BT /F1 12 Tf 100 700 Td (Secreto) Tj 100 0 Td (Publico) Tj ET");
+    let regions =
+        js_sys::JSON::parse(r#"[{"id":"r","page":0,"x":95,"y":695,"width":50,"height":20}]"#)
+            .unwrap();
+    let result = gema_wasm::redact_text_regions(&input, regions).unwrap();
+    assert!(!result.is_instance_of::<js_sys::Map>());
+    let output = js_sys::Reflect::get(&result, &"output".into()).unwrap();
+    assert!(output.is_instance_of::<js_sys::Uint8Array>());
+    let doc = Document::load_mem(&js_sys::Uint8Array::new(&output).to_vec()).unwrap();
+    let text = doc.extract_text(&[1]).unwrap();
+    assert!(!text.contains("Secreto"));
+    assert!(text.contains("Publico"));
+    let pages = js_sys::Reflect::get(&result, &"pages".into()).unwrap();
+    assert!(js_sys::Array::is_array(&pages));
+    let pages = js_sys::Array::from(&pages);
+    assert_eq!(pages.length(), 1);
+    let first = pages.get(0);
+    assert!(!first.is_instance_of::<js_sys::Map>());
+    assert_eq!(
+        js_sys::Reflect::get(&first, &"page".into())
+            .unwrap()
+            .as_f64(),
+        Some(0.)
+    );
+    assert_eq!(
+        js_sys::Reflect::get(&first, &"status".into())
+            .unwrap()
+            .as_string()
+            .as_deref(),
+        Some("redacted")
+    );
+    let reasons = js_sys::Reflect::get(&first, &"reasons".into()).unwrap();
+    assert!(js_sys::Array::is_array(&reasons));
+    assert_eq!(js_sys::Array::from(&reasons).length(), 0);
+
+    let unsafe_input = pdf_with_text(b"95 695 50 20 re f");
+    let regions =
+        js_sys::JSON::parse(r#"[{"id":"r","page":0,"x":95,"y":695,"width":50,"height":20}]"#)
+            .unwrap();
+    let result = gema_wasm::redact_text_regions(&unsafe_input, regions).unwrap();
+    let pages = js_sys::Reflect::get(&result, &"pages".into()).unwrap();
+    let first = js_sys::Array::from(&pages).get(0);
+    assert_eq!(
+        js_sys::Reflect::get(&first, &"status".into())
+            .unwrap()
+            .as_string()
+            .as_deref(),
+        Some("needs_raster")
+    );
+    let reasons = js_sys::Reflect::get(&first, &"reasons".into()).unwrap();
+    assert!(js_sys::Array::from(&reasons).includes(&"path_in_region".into(), 0));
+    assert!(gema_wasm::redact_text_regions(&input, JsValue::from_str("inválido")).is_err());
 }

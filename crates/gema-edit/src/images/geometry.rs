@@ -3,7 +3,7 @@ use super::Rect;
 // Convención fila de PDF, como crate::matrix; f64 evita perder precisión al
 // conjugar una CTM sesgada y serializar de nuevo las coordenadas.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Affine(pub [f64; 6]);
+pub(crate) struct Affine(pub [f64; 6]);
 
 impl Affine {
     pub const IDENTITY: Self = Self([1., 0., 0., 1., 0., 0.]);

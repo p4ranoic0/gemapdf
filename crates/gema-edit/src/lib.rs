@@ -16,11 +16,9 @@
 //! exigiría parsear XMP sin tope. Si el llamador necesita limpiarlas, es una
 //! operación aparte.
 //!
-//! # `redact()`
-//!
-//! El nombre `redact` queda **reservado** para una operación futura que sí
-//! garantice la eliminación en todas las superficies. No existe todavía y
-//! nada en este crate debe usarlo para otra cosa.
+//! [`redact_text_regions`] borra y cubre sólo páginas cuya inspección demuestra
+//! que las regiones contienen únicamente texto soportado. Las demás requieren
+//! rasterización. Metadata y XMP siguen fuera del alcance de esta operación.
 #![warn(missing_docs)]
 
 mod error;
@@ -62,4 +60,9 @@ pub use replacement::{
 pub use text_removal::{
     remove_text_glyphs, remove_text_glyphs_with, RegionReport, RemovalResult, RemovalStatus,
     TextRegion,
+};
+
+mod redaction;
+pub use redaction::{
+    redact_text_regions, redact_text_regions_with, PageRedaction, PageRedactionStatus, RedactResult,
 };

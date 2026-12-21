@@ -159,6 +159,30 @@ pub fn remove_text_glyphs(input: &[u8], regions: JsValue) -> Result<JsValue, JsE
     Ok(out.into())
 }
 
+/// Censura sin rasterizar las páginas donde sólo hay texto soportado bajo
+/// las regiones. Devuelve `{ output: Uint8Array, pages: [{ page, status,
+/// reasons }] }`; status es `redacted` o `needs_raster`. Páginas rechazadas
+/// quedan intactas. Las coordenadas tienen el mismo contrato que remove_text_glyphs.
+#[cfg(feature = "edit")]
+#[wasm_bindgen]
+pub fn redact_text_regions(input: &[u8], regions: JsValue) -> Result<JsValue, JsError> {
+    let regions: Vec<TextRegion> = serde_wasm_bindgen::from_value(regions)
+        .map_err(|e| JsError::new(&format!("regiones inválidas: {e}")))?;
+    let result = gema_edit::redact_text_regions(input, &regions)
+        .map_err(|e| JsError::new(&e.to_string()))?;
+    let pages = to_js_object(&result.pages)?;
+    let out = js_sys::Object::new();
+    js_sys::Reflect::set(
+        &out,
+        &JsValue::from_str("output"),
+        &js_sys::Uint8Array::from(&result.output[..]),
+    )
+    .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+    js_sys::Reflect::set(&out, &JsValue::from_str("pages"), &pages)
+        .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+    Ok(out.into())
+}
+
 /// Reemplaza texto reutilizando códigos ya dibujados por la misma fuente.
 ///
 /// `replacements`: array de `{ region, new_text, expected_text? }`. Devuelve

@@ -213,7 +213,7 @@ pub fn remove_text_glyphs_with(
     remove_text_glyphs_inner(input, regions, opts, &mut meter)
 }
 
-fn remove_text_glyphs_inner(
+pub(crate) fn remove_text_glyphs_inner(
     input: &[u8],
     regions: &[TextRegion],
     opts: &EditOptions,
@@ -851,7 +851,7 @@ fn references(object: &Object, target: ObjectId) -> bool {
     }
 }
 
-fn is_referenced(doc: &Document, target: ObjectId) -> bool {
+pub(crate) fn is_referenced(doc: &Document, target: ObjectId) -> bool {
     doc.trailer
         .iter()
         .any(|(_, value)| references(value, target))

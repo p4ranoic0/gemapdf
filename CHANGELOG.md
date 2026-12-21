@@ -3,6 +3,17 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- `gema-edit`: `redact_text_regions` and `redact_text_regions_with` remove glyphs
+  and cover regions with black only when the entire requested page passes text,
+  painting and residual-content checks. Ambiguous pages return `needs_raster`
+  with stable reason codes and retain their original streams and resources.
+- `gema-wasm` (`edit`): plain JS redaction contract with `Uint8Array` output and
+  per-page decisions. Metadata and XMP remain outside regional inspection.
+
 ## 0.14.6 — 2026-12-20
 
 ### Added

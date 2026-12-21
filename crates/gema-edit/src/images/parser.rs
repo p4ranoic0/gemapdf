@@ -10,14 +10,14 @@ use super::{
 };
 use crate::{options::BudgetMeter, EditOptions};
 
-pub(super) struct Invocation {
+pub(crate) struct Invocation {
     pub span: Range<usize>,
     pub name: Option<Vec<u8>>,
     pub ctm: Affine,
-    pub clip: ImageClip,
+    pub(super) clip: ImageClip,
 }
 
-pub(super) struct Parsed {
+pub(crate) struct Parsed {
     // Incluye todos los Do: el llamador resuelve Image frente a Form.
     pub invocations: Vec<Invocation>,
 }
@@ -279,7 +279,7 @@ fn inline_end(
     Ok(ei + 2)
 }
 
-pub(super) fn parse(
+pub(crate) fn parse(
     data: &[u8],
     opts: &EditOptions,
     meter: &mut BudgetMeter,
