@@ -151,6 +151,25 @@ export function list_images(input) {
 }
 
 /**
+ * Censura sin rasterizar las páginas donde sólo hay texto soportado bajo
+ * las regiones. Devuelve `{ output: Uint8Array, pages: [{ page, status,
+ * reasons }] }`; status es `redacted` o `needs_raster`. Páginas rechazadas
+ * quedan intactas. Las coordenadas tienen el mismo contrato que remove_text_glyphs.
+ * @param {Uint8Array} input
+ * @param {any} regions
+ * @returns {any}
+ */
+export function redact_text_regions(input, regions) {
+    const ptr0 = passArray8ToWasm0(input, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.redact_text_regions(ptr0, len0, regions);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * Borra de verdad el texto que cae dentro de unas regiones.
  *
  * - `regions`: array de `{ id: string, page: number (base 0), x, y, width,

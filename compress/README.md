@@ -45,11 +45,11 @@ GemaPDF takes a different approach: implement the actual PDF image-compression
 pipeline (parse, decode, downsample, re-encode, rewrite) in pure Rust, with no
 GPL/AGPL code anywhere in the tree. The payoff:
 
-- **WASM bundle size:** 1.76 MB pre-gzip (1,849,723 bytes), 0.69 MB with
-  `gzip -9` (725,394 bytes), versus ~14 MB for
+- **WASM bundle size:** 1.76 MB pre-gzip (1,898,759 bytes), 0.69 MB with
+  `gzip -9` (743,743 bytes), versus ~14 MB for
   `ghostscript-wasm` (measured on the `wasm-pack build --target web` output of
-  `crates/gema-wasm` at 0.14.6 — `pkg/gema_wasm_bg.wasm`, the artifact published
-  as `wasm-v0.14.6`; MB here
+  `crates/gema-wasm` at 0.14.7 — `pkg/gema_wasm_bg.wasm`, the artifact published
+  as `wasm-v0.14.7`; MB here
   means MiB; there is no Ghostscript in the dependency graph to
   compare against, so the 14 MB figure is the published size of AGPL
   ghostscript-wasm builds).
@@ -284,7 +284,7 @@ wasm-pack build --target web --out-dir pkg-compress --out-name gema_wasm_compres
 wasm-pack build --target web --out-dir pkg-edit --out-name gema_wasm_edit -- --no-default-features --features edit
 ```
 
-Partial bundles (raw / `gzip -9`): compression **1,506,564 / 596,818 bytes**, editing **980,407 / 393,423 bytes**; import with `import init, { compress } from "gema-wasm/compress"` or `import init, { arrange_pages } from "gema-wasm/edit"` (npm package). The default `gema-wasm` import keeps the complete API; crate builds require at least one of the `compress` or `edit` features (both enabled by default).
+Partial bundles (raw / `gzip -9`): compression **1,506,564 / 596,822 bytes**, editing **1,030,346 / 413,356 bytes**; import with `import init, { compress } from "gema-wasm/compress"` or `import init, { arrange_pages } from "gema-wasm/edit"` (npm package). The default `gema-wasm` import keeps the complete API; crate builds require at least one of the `compress` or `edit` features (both enabled by default).
 
 **If you consume `gema-wasm` as a crate from crates.io and build for
 `wasm32-unknown-unknown`, you must set this rustflag yourself**, in your own

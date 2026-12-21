@@ -43,6 +43,14 @@ export function edit_images(input: Uint8Array, edits: any): any;
 export function list_images(input: Uint8Array): any;
 
 /**
+ * Censura sin rasterizar las páginas donde sólo hay texto soportado bajo
+ * las regiones. Devuelve `{ output: Uint8Array, pages: [{ page, status,
+ * reasons }] }`; status es `redacted` o `needs_raster`. Páginas rechazadas
+ * quedan intactas. Las coordenadas tienen el mismo contrato que remove_text_glyphs.
+ */
+export function redact_text_regions(input: Uint8Array, regions: any): any;
+
+/**
  * Borra de verdad el texto que cae dentro de unas regiones.
  *
  * - `regions`: array de `{ id: string, page: number (base 0), x, y, width,
@@ -80,6 +88,7 @@ export interface InitOutput {
     readonly arrange_pages: (a: number, b: number, c: any) => [number, number, number];
     readonly edit_images: (a: number, b: number, c: any) => [number, number, number];
     readonly list_images: (a: number, b: number) => [number, number, number];
+    readonly redact_text_regions: (a: number, b: number, c: any) => [number, number, number];
     readonly remove_text_glyphs: (a: number, b: number, c: any) => [number, number, number];
     readonly replace_text_glyphs: (a: number, b: number, c: any) => [number, number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;
