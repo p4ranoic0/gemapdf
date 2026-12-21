@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Gate de tamaño del paquete WASM. El techo se pasa por argumento o sale del
-# valor por defecto.
+# Gate de tamaño de los tres paquetes WASM. El primer argumento sólo cambia
+# el techo del completo; los parciales usan los bytes medidos de la tabla.
 #
 # Medido el 2026-09-16, con `lto = "fat"` y `codegen-units = 1`:
 #
@@ -108,27 +108,54 @@
 #             techo subido por decisión de HG (2026-12-20): sólo el bump de versión; el arreglo
 #             cabía (1849723). Medido en macOS.
 #
+#   Unreleased partición compress/edit (2026-12-20)                  1849921       0  725390     0
+#              compress: 1506762 crudo / 596774 gzip-9; edit: 980407 / 393423.
+#              Artefactos con --out-name propio; completo sin crecimiento. Los techos nuevos
+#              los decide HG; se fijan a los bytes medidos (redondeo hacia arriba al byte).
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
 CEILING="${1:-1849921}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
-wasm-pack build --target web >/dev/null 2>&1
-WASM="pkg/gema_wasm_bg.wasm"
-[ -f "$WASM" ] || { echo "::error::no se construyó $WASM"; exit 1; }
-RAW=$(wc -c < "$WASM" | tr -d ' ')
-GZ=$(gzip -9 -c "$WASM" | wc -c | tr -d ' ')
-if command -v brotli >/dev/null 2>&1; then
-  BR=$(brotli -c "$WASM" | wc -c | tr -d ' ')
-else
-  BR="n/d (brotli no instalado)"
-fi
-echo "wasm crudo : $RAW bytes (techo $CEILING)"
-echo "wasm gzip-9: $GZ bytes"
-echo "wasm brotli: $BR bytes"
-if [ "$RAW" -gt "$CEILING" ]; then
-  echo "::error::el .wasm creció $((RAW - CEILING)) bytes por encima del techo"
-  exit 1
-fi
-echo "✓ tamaño dentro del techo"
+for variant in full compress edit; do
+  case "$variant" in
+    full)
+      ceiling=$CEILING
+      out_dir=pkg
+      out_name=gema_wasm
+      build_args=(--target web)
+      ;;
+    compress)
+      ceiling=1506762
+      out_dir=pkg-compress
+      out_name=gema_wasm_compress
+      build_args=(--target web -- --no-default-features --features compress)
+      ;;
+    edit)
+      ceiling=980407
+      out_dir=pkg-edit
+      out_name=gema_wasm_edit
+      build_args=(--target web -- --no-default-features --features edit)
+      ;;
+  esac
+  wasm-pack build --out-dir "$out_dir" --out-name "$out_name" "${build_args[@]}"
+  WASM="$out_dir/${out_name}_bg.wasm"
+  [ -f "$WASM" ] || { echo "::error::no se construyó $WASM"; exit 1; }
+  RAW=$(wc -c < "$WASM" | tr -d ' ')
+  GZ=$(gzip -9 -c "$WASM" | wc -c | tr -d ' ')
+  if command -v brotli >/dev/null 2>&1; then
+    BR=$(brotli -c "$WASM" | wc -c | tr -d ' ')
+  else
+    BR="n/d (brotli no instalado)"
+  fi
+  echo "$variant wasm crudo : $RAW bytes (techo $ceiling)"
+  echo "$variant wasm gzip-9: $GZ bytes"
+  echo "$variant wasm brotli: $BR bytes"
+  if [ "$RAW" -gt "$ceiling" ]; then
+    echo "::error::$variant .wasm creció $((RAW - ceiling)) bytes por encima del techo"
+    exit 1
+  fi
+  echo "✓ $variant dentro del techo"
+done

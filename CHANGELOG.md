@@ -3,6 +3,19 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- `gema-wasm`: optional `compress` and `edit` features, both enabled by default.
+  Separate web artifacts expose compression as `gema-wasm/compress` and editing
+  as `gema-wasm/edit`; the root import retains the complete API and size.
+  Builds without either feature fail with an explicit diagnostic.
+- WASM size gate builds all three artifacts. npm release packaging includes both
+  subdirectories, typed subpath exports and asset paths; resume checks the
+  transformed manifest and all partial artifacts. A local package smoke test
+  verifies tarball contents, installation, imports and WASM initialization.
+
 ## 0.14.5 — 2026-12-20
 
 ### Fixed

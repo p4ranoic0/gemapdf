@@ -3,6 +3,8 @@
 **/*.rs.bk
 node_modules
 pkg
+pkg-compress
+pkg-edit
 
 # artefactos de desarrollo internos — nunca publicar (specs/planes/handoff)
 docs/superpowers/

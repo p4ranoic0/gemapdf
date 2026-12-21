@@ -4,6 +4,7 @@ use lopdf::{dictionary, Document, Object, Stream};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_test::*;
 
+#[cfg(feature = "compress")]
 fn minimal_pdf() -> Vec<u8> {
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
@@ -30,6 +31,7 @@ fn minimal_pdf() -> Vec<u8> {
 }
 
 #[wasm_bindgen_test]
+#[cfg(feature = "compress")]
 fn analyze_returns_a_plain_js_report() {
     let report = gema_wasm::analyze(&minimal_pdf()).unwrap();
     let input = js_sys::Reflect::get(&report, &"input".into()).unwrap();
@@ -41,17 +43,20 @@ fn analyze_returns_a_plain_js_report() {
 }
 
 #[wasm_bindgen_test]
+#[cfg(feature = "compress")]
 fn compress_returns_parseable_pdf_bytes() {
     let output = gema_wasm::compress(&minimal_pdf(), "ebook").unwrap();
     assert!(Document::load_mem(&output).is_ok());
 }
 
 #[wasm_bindgen_test]
+#[cfg(feature = "compress")]
 fn unknown_profile_is_a_js_error() {
     assert!(gema_wasm::compress(&minimal_pdf(), "unknown").is_err());
 }
 
 #[wasm_bindgen_test]
+#[cfg(feature = "compress")]
 fn compress_with_report_accepts_memory_limits() {
     let options = js_sys::Object::new();
     js_sys::Reflect::set(
@@ -85,6 +90,7 @@ fn compress_with_report_accepts_memory_limits() {
     assert_eq!(deduplicated.as_f64(), Some(0.0));
 }
 
+#[cfg(feature = "edit")]
 fn pdf_with_text(content: &[u8]) -> Vec<u8> {
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
@@ -118,6 +124,7 @@ fn pdf_with_text(content: &[u8]) -> Vec<u8> {
 /// El contrato que consume el editor: regiones como objetos JS planos, salida
 /// `Uint8Array` y estados en snake_case con el `id` devuelto tal cual.
 #[wasm_bindgen_test]
+#[cfg(feature = "edit")]
 fn remove_text_glyphs_speaks_plain_js() {
     let input = pdf_with_text(b"BT /F1 12 Tf 1 0 0 1 100 700 Tm (Secreto) Tj ET");
     let region = js_sys::Object::new();
@@ -158,11 +165,13 @@ fn remove_text_glyphs_speaks_plain_js() {
 }
 
 #[wasm_bindgen_test]
+#[cfg(feature = "edit")]
 fn remove_text_glyphs_rejects_malformed_regions() {
     let input = pdf_with_text(b"BT /F1 12 Tf 1 0 0 1 100 700 Tm (Hola) Tj ET");
     assert!(gema_wasm::remove_text_glyphs(&input, JsValue::from_str("no es un array")).is_err());
 }
 
+#[cfg(feature = "edit")]
 fn two_pages() -> Vec<u8> {
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
@@ -192,6 +201,7 @@ fn two_pages() -> Vec<u8> {
 }
 
 #[wasm_bindgen_test]
+#[cfg(feature = "edit")]
 fn arrange_pages_speaks_plain_js() {
     let spec = |source: f64, rotate: Option<&str>| {
         let o = js_sys::Object::new();
@@ -224,6 +234,7 @@ fn arrange_pages_speaks_plain_js() {
 }
 
 #[wasm_bindgen_test]
+#[cfg(feature = "edit")]
 fn arrange_pages_rejects_bad_plans() {
     assert!(gema_wasm::arrange_pages(&two_pages(), JsValue::from_str("no")).is_err());
     let dup = js_sys::Array::new();

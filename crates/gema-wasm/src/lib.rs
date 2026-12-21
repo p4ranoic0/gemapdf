@@ -1,9 +1,16 @@
+#[cfg(not(any(feature = "compress", feature = "edit")))]
+compile_error!("gema-wasm requiere al menos una feature: `compress` o `edit`");
+
+#[cfg(feature = "compress")]
 use gema_compress::{
     compress as core_compress, compress_with_progress, CompressOptions, Phase, Profile, Report,
     ReportJson, SignaturePolicy,
 };
+#[cfg(feature = "edit")]
 use gema_edit::{PageSpec, TextRegion, TextReplacement};
+#[cfg(any(feature = "compress", feature = "edit"))]
 use serde_wasm_bindgen::Serializer;
+#[cfg(any(feature = "compress", feature = "edit"))]
 use wasm_bindgen::prelude::*;
 
 /// Serializa a `JsValue` como objeto JS plano (`{ key: value }`), no como
@@ -11,6 +18,7 @@ use wasm_bindgen::prelude::*;
 /// structs, lo cual rompe el acceso `obj.campo` esperado por JS/TS
 /// consumidores; `json_compatible()` fuerza la forma "objeto llano" que
 /// coincide con `JSON.parse(JSON.stringify(x))`.
+#[cfg(any(feature = "compress", feature = "edit"))]
 fn to_js_object<T: serde::Serialize + ?Sized>(value: &T) -> Result<JsValue, JsError> {
     value
         .serialize(&Serializer::json_compatible())
@@ -20,6 +28,7 @@ fn to_js_object<T: serde::Serialize + ?Sized>(value: &T) -> Result<JsValue, JsEr
 /// Comprime un PDF. `profile`: "screen" | "ebook" | "printer".
 /// Devuelve los bytes del PDF optimizado. (API v1: se mantiene sin cambios;
 /// para reporte/opciones/progreso usa `compress_with_report`.)
+#[cfg(feature = "compress")]
 #[wasm_bindgen]
 pub fn compress(input: &[u8], profile: &str) -> Result<Vec<u8>, JsError> {
     // Un solo sitio de construcción de `CompressOptions` (compartido con
@@ -33,6 +42,7 @@ pub fn compress(input: &[u8], profile: &str) -> Result<Vec<u8>, JsError> {
 /// misma forma que `report` en `compress_with_report`; `output_size` y `ratio`
 /// vienen undefined porque no hubo compresión, y los contadores de imágenes
 /// vienen a 0 (el análisis no recorre imágenes en v1).
+#[cfg(feature = "compress")]
 #[wasm_bindgen]
 pub fn analyze(input: &[u8]) -> Result<JsValue, JsError> {
     let report = gema_compress::analyze(input).map_err(|e| JsError::new(&e.to_string()))?;
@@ -57,6 +67,7 @@ pub fn analyze(input: &[u8]) -> Result<JsValue, JsError> {
 ///   ~100 llamadas JS (siempre el primero, el último, y cada ~1% del total)
 ///   para no saturar el borde wasm en PDFs con miles de imágenes; el resto de
 ///   fases (analyzing/rewriting/done) siempre se reenvían.
+#[cfg(feature = "compress")]
 #[wasm_bindgen]
 pub fn compress_with_report(
     input: &[u8],
@@ -127,6 +138,7 @@ pub fn compress_with_report(
 /// "skipped_verification". `removed` significa que el content stream directo ya
 /// no emite esos glifos, no que la región quedó limpia: mirar `residual_risks`,
 /// `inspection_incomplete` y `not_inspected`.
+#[cfg(feature = "edit")]
 #[wasm_bindgen]
 pub fn remove_text_glyphs(input: &[u8], regions: JsValue) -> Result<JsValue, JsError> {
     let regions: Vec<TextRegion> = serde_wasm_bindgen::from_value(regions)
@@ -157,6 +169,7 @@ pub fn remove_text_glyphs(input: &[u8], regions: JsValue) -> Result<JsValue, JsE
 /// `skipped_page_geometry`, `skipped_content`, `skipped_unsupported_text` o
 /// `skipped_verification`. `replaced` no afirma que el texto viejo desapareció
 /// de todas las superficies del PDF.
+#[cfg(feature = "edit")]
 #[wasm_bindgen]
 pub fn replace_text_glyphs(input: &[u8], replacements: JsValue) -> Result<JsValue, JsError> {
     let replacements: Vec<TextReplacement> = serde_wasm_bindgen::from_value(replacements)
@@ -184,6 +197,7 @@ pub fn replace_text_glyphs(input: &[u8], replacements: JsValue) -> Result<JsValu
 /// `TextRegion`: sin aplicar `/Rotate`, `/UserUnit` ni desplazar el MediaBox.
 /// Cuenta invocaciones, incluidas inline; no entra en Form XObjects.
 /// Lanza si no se puede leer completamente el contenido o está cifrado.
+#[cfg(feature = "edit")]
 #[wasm_bindgen]
 pub fn list_images(input: &[u8]) -> Result<JsValue, JsError> {
     let images = gema_edit::list_images(input, &gema_edit::EditOptions::default())
@@ -202,6 +216,7 @@ pub fn list_images(input: &[u8]) -> Result<JsValue, JsError> {
 /// `applied`, `skipped_stale_selection`, `skipped_not_found`,
 /// `skipped_singular_matrix`, `skipped_invalid_rect`, `skipped_encrypted` y
 /// `skipped_content`. Editar puede invalidar una firma digital.
+#[cfg(feature = "edit")]
 #[wasm_bindgen]
 pub fn edit_images(input: &[u8], edits: JsValue) -> Result<JsValue, JsError> {
     let edits: Vec<gema_edit::ImageEdit> = serde_wasm_bindgen::from_value(edits)
@@ -233,6 +248,7 @@ pub fn edit_images(input: &[u8], edits: JsValue) -> Result<JsValue, JsError> {
 /// `page_labels` y `struct_tree` (`"absent"` | `"kept"` | `"dropped"`), además
 /// de `pages_out`, `dropped` y `signatures`. Lanza con un plan vacío, fuera
 /// de rango o con páginas repetidas, y con documentos cifrados.
+#[cfg(feature = "edit")]
 #[wasm_bindgen]
 pub fn arrange_pages(input: &[u8], plan: JsValue) -> Result<JsValue, JsError> {
     let plan: Vec<PageSpec> = serde_wasm_bindgen::from_value(plan)
@@ -252,12 +268,14 @@ pub fn arrange_pages(input: &[u8], plan: JsValue) -> Result<JsValue, JsError> {
     Ok(out.into())
 }
 
+#[cfg(feature = "compress")]
 fn to_js_report(r: &Report, policy: Option<SignaturePolicy>) -> ReportJson {
     ReportJson::from_report(r, policy)
 }
 
 /// Opciones opcionales desde JS. Campos ausentes → defaults del perfil / de
 /// `CompressOptions::default()`. Claves desconocidas se ignoran (serde).
+#[cfg(feature = "compress")]
 #[derive(Debug, Default, serde::Deserialize)]
 struct JsOptions {
     grayscale: Option<bool>,
@@ -279,6 +297,7 @@ struct JsOptions {
 
 /// Mapea perfil + `JsOptions` a las `CompressOptions` de core. Los overrides
 /// numéricos ganan al perfil (misma semántica que `CompressOptions::resolved`).
+#[cfg(feature = "compress")]
 fn to_compress_options(profile: &str, o: &JsOptions) -> Result<CompressOptions, String> {
     // Nombres y mensajes de error los define core (`FromStr`); acá sólo se
     // decide qué significa la ausencia de la clave.
@@ -309,6 +328,7 @@ fn to_compress_options(profile: &str, o: &JsOptions) -> Result<CompressOptions, 
 }
 
 /// Nombre de fase que ve JS en `{ phase: ... }`.
+#[cfg(feature = "compress")]
 fn phase_name(p: Phase) -> &'static str {
     match p {
         Phase::Analyzing => "analyzing",
@@ -323,6 +343,7 @@ fn phase_name(p: Phase) -> &'static str {
 }
 
 /// `(done, total)` sólo para la fase de imágenes; el resto no lleva progreso.
+#[cfg(feature = "compress")]
 fn phase_progress(p: Phase) -> Option<(usize, usize)> {
     match p {
         Phase::OptimizingImages { done, total } => Some((done, total)),
@@ -331,6 +352,7 @@ fn phase_progress(p: Phase) -> Option<(usize, usize)> {
 }
 
 /// Construye el objeto JS `{ phase, done?, total? }` para el callback.
+#[cfg(feature = "compress")]
 fn phase_to_js(p: Phase) -> JsValue {
     let obj = js_sys::Object::new();
     // Reflect::set sólo puede fallar sobre no-objetos; `obj` siempre es Object.
@@ -354,7 +376,7 @@ fn phase_to_js(p: Phase) -> JsValue {
     obj.into()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "compress"))]
 mod tests {
     use super::*;
     use gema_compress::{
@@ -599,7 +621,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_arch = "wasm32"))]
+#[cfg(all(test, target_arch = "wasm32", feature = "edit"))]
 mod image_binding_tests {
     use super::*;
     use lopdf::{dictionary, Document, Object, Stream};

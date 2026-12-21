@@ -44,7 +44,7 @@ short_head=$(git rev-parse --short HEAD)
 tag="v$version"
 wasm_tag="wasm-v$version"
 pkg="$root/crates/gema-wasm/pkg"
-files=(gema_wasm_bg.wasm gema_wasm.js gema_wasm.d.ts gema_wasm_bg.wasm.d.ts package.json README.md)
+files=(gema_wasm_bg.wasm gema_wasm.js gema_wasm.d.ts gema_wasm_bg.wasm.d.ts package.json README.md compress edit)
 if "$publish"; then
   printf 'Publicación de GemaPDF %s desde %s\n' "$version" "$head"
 else
@@ -176,6 +176,7 @@ done
 
 temp_dir=''
 worktree=''
+staging=''
 cleanup() {
   local status=$?
   trap - EXIT
@@ -183,7 +184,8 @@ cleanup() {
     # --force sólo elimina nuestro worktree efímero si falló antes del commit.
     run git worktree remove --force "$worktree" || status=1
   fi
-  if [[ -n $temp_dir && -d $temp_dir ]]; then rmdir "$temp_dir" || status=1; fi
+  if "$publish" && [[ -n $staging && -d $staging ]]; then rm -rf "$staging" || status=1; fi
+  if "$publish" && [[ -n $temp_dir && -d $temp_dir ]]; then rmdir "$temp_dir" || status=1; fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -201,31 +203,40 @@ else
   message_args=(-m "$message")
   if [[ -n $coauthors ]]; then message_args+=(-m "$coauthors"); fi
   if "$publish"; then
-    for file in "${files[@]}"; do [[ -f $pkg/$file ]] || die "Falta $pkg/$file."; done
-    python3 -c 'import json,sys
-sys.exit(0 if json.load(open(sys.argv[1]))["version"] == sys.argv[2] else 1)' "$pkg/package.json" "$version" ||
-      die 'La versión de pkg/package.json no coincide.'
+    temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/gemapdf-release.XXXXXX")
+    staging="$temp_dir/package"
+    bash scripts/prepare-npm.sh "$root/crates/gema-wasm" "$staging"
+    for manifest in package.json compress/package.json edit/package.json; do
+      python3 -c 'import json,sys
+sys.exit(0 if json.load(open(sys.argv[1]))["version"] == sys.argv[2] else 1)' "$staging/$manifest" "$version" ||
+        die "La versión de $manifest no coincide."
+    done
   fi
   if git show-ref --verify --quiet "refs/tags/$wasm_tag"; then
     # Reanudar después del commit/tag si el push de npm falló.
     [[ $(git cat-file -t "refs/tags/$wasm_tag") == tag && $(git log -1 --format=%s "$wasm_tag") == "$message" ]] ||
       die "El tag local $wasm_tag no corresponde a esta release."
-    for file in "${files[@]}"; do
-      [[ -f $pkg/$file && $(git rev-parse "$wasm_tag:$file") == "$(git hash-object "$pkg/$file")" ]] ||
-        die "El tag local $wasm_tag no contiene el artefacto esperado: $file."
-    done
+    if "$publish"; then
+      # Compara también el manifiesto transformado y todos los archivos parciales.
+      while IFS= read -r file; do
+        [[ $(git rev-parse "$wasm_tag:$file") == "$(git hash-object "$staging/$file")" ]] ||
+          die "El tag local $wasm_tag no contiene el artefacto esperado: $file."
+      done < <(cd "$staging" && find . -type f | sed 's|^./||')
+    else
+      printf '+ comprobar artefactos completos y parciales contra %s antes del push\n' "$wasm_tag"
+    fi
     npm_commit=$(git rev-parse "$wasm_tag^{commit}")
     run git push origin "$npm_commit:refs/heads/npm" "refs/tags/$wasm_tag"
   else
-    if "$publish"; then
-      temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/gemapdf-release.XXXXXX")
-    else
+    if ! "$publish"; then
       printf '+ mktemp -d (directorio temporal para el worktree npm)\n'
       temp_dir="${TMPDIR:-/tmp}/gemapdf-release.DRY-RUN"
+      staging="$temp_dir/package"
+      run bash scripts/prepare-npm.sh "$root/crates/gema-wasm" "$staging"
     fi
     worktree="$temp_dir/npm"
     run git worktree add --detach "$worktree" origin/npm
-    for file in "${files[@]}"; do run cp "$pkg/$file" "$worktree/$file"; done
+    for file in "${files[@]}"; do run cp -R "$staging/$file" "$worktree/"; done
     run git -C "$worktree" add -- "${files[@]}"
     # La rama npm no tiene Cargo.toml: el hook de pre-commit (Rust) del repo falla ahí.
     run git -C "$worktree" -c core.hooksPath=/dev/null commit "${message_args[@]}"
@@ -233,8 +244,6 @@ sys.exit(0 if json.load(open(sys.argv[1]))["version"] == sys.argv[2] else 1)' "$
     run git -C "$worktree" push origin HEAD:refs/heads/npm "refs/tags/$wasm_tag"
     run git worktree remove "$worktree"
     worktree=''
-    run rmdir "$temp_dir"
-    temp_dir=''
   fi
 fi
 

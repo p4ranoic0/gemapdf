@@ -38,6 +38,8 @@ jobs:
           key: ${{ hashFiles('Cargo.toml') }}
       - run: cargo clippy -p gema-compress --all-targets --no-default-features -- -D warnings
       - run: cargo clippy -p gema-cli -p gema-wasm -p gema-jpx --all-targets -- -D warnings
+      - run: cargo clippy -p gema-wasm --all-targets --no-default-features --features compress -- -D warnings
+      - run: cargo clippy -p gema-wasm --all-targets --no-default-features --features edit -- -D warnings
       # variante con el modo perceptual (feature opcional, spec 2026-07-11)
       - run: cargo clippy -p gema-compress --all-targets --features perceptual -- -D warnings
       - run: cargo clippy -p gema-compress --all-targets --features serde -- -D warnings
@@ -125,7 +127,6 @@ jobs:
           curl -sSfL https://github.com/rustwasm/wasm-pack/releases/download/v0.15.0/wasm-pack-v0.15.0-x86_64-unknown-linux-musl.tar.gz \
             | sudo tar xz --strip-components=1 -C /usr/local/bin 'wasm-pack-v0.15.0-x86_64-unknown-linux-musl/wasm-pack'
           wasm-pack --version
-      - run: cd crates/gema-wasm && wasm-pack build --target web
       - run: cd crates/gema-wasm && wasm-pack test --node
       # El techo sale medido, no estimado: ver la tabla en el propio script.
       - name: el .wasm no crece

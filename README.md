@@ -280,7 +280,11 @@ Build the WASM package:
 ```sh
 cd crates/gema-wasm
 wasm-pack build --target web
+wasm-pack build --target web --out-dir pkg-compress --out-name gema_wasm_compress -- --no-default-features --features compress
+wasm-pack build --target web --out-dir pkg-edit --out-name gema_wasm_edit -- --no-default-features --features edit
 ```
+
+Partial bundles (raw / `gzip -9`): compression **1,506,762 / 596,774 bytes**, editing **980,407 / 393,423 bytes**; import with `import init, { compress } from "gema-wasm/compress"` or `import init, { arrange_pages } from "gema-wasm/edit"` (npm package). The default `gema-wasm` import keeps the complete API; crate builds require at least one of the `compress` or `edit` features (both enabled by default).
 
 **If you consume `gema-wasm` as a crate from crates.io and build for
 `wasm32-unknown-unknown`, you must set this rustflag yourself**, in your own
