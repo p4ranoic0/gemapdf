@@ -1,0 +1,114 @@
+/* tslint:disable */
+/* eslint-disable */
+
+/**
+ * Selecciona, ordena y rota páginas de un documento sin rehacerlo.
+ *
+ * `plan`: array de `{ source, rotate? }`: `source` es el índice 0-based de la
+ * página original y `rotate` (`"r0"` | `"r90"` | `"r180"` | `"r270"`, por
+ * defecto `"r0"`) se suma a la rotación que ya tiene. La salida tiene esas
+ * páginas en ese orden; las demás se quitan. Devuelve
+ * `{ output: Uint8Array, report: {...} }`. El informe cuenta lo que se
+ * perdió al quitar páginas: `outline_items_cleared`, `named_dests_removed`,
+ * `links_cleared`, `form_fields_removed`, `other_refs_cleared`,
+ * `page_labels` y `struct_tree` (`"absent"` | `"kept"` | `"dropped"`), además
+ * de `pages_out`, `dropped` y `signatures`. Lanza con un plan vacío, fuera
+ * de rango o con páginas repetidas, y con documentos cifrados.
+ */
+export function arrange_pages(input: Uint8Array, plan: any): any;
+
+/**
+ * Mueve, redimensiona o borra imágenes existentes sin recomprimirlas.
+ *
+ * `edits`: array de `{ page, index, expected: rect, target: rect | null }`.
+ * `null` borra. Los índices se refieren al PDF de entrada y `expected` debe
+ * coincidir en cada borde dentro de 0,5 pt. Devuelve `{ output: Uint8Array,
+ * report: { schema_version, modified, edits, signature } }`. Cada edición
+ * informa `status` y `bytes_removed`; este último es falso si los bytes
+ * siguen usados o no pudo comprobarse su eliminación. Los estados son
+ * `applied`, `skipped_stale_selection`, `skipped_not_found`,
+ * `skipped_singular_matrix`, `skipped_invalid_rect`, `skipped_encrypted` y
+ * `skipped_content`. Editar puede invalidar una firma digital.
+ */
+export function edit_images(input: Uint8Array, edits: any): any;
+
+/**
+ * Enumera imágenes del contenido directo: `{ page, index, name, rect, inline }`.
+ *
+ * `rect: { x, y, width, height }` usa coordenadas PDF de usuario, como
+ * `TextRegion`: sin aplicar `/Rotate`, `/UserUnit` ni desplazar el MediaBox.
+ * Cuenta invocaciones, incluidas inline; no entra en Form XObjects.
+ * Lanza si no se puede leer completamente el contenido o está cifrado.
+ */
+export function list_images(input: Uint8Array): any;
+
+/**
+ * Borra de verdad el texto que cae dentro de unas regiones.
+ *
+ * - `regions`: array de `{ id: string, page: number (base 0), x, y, width,
+ *   height }` en puntos, espacio de página PDF (origen abajo a la izquierda).
+ *
+ * Devuelve `{ output: Uint8Array, report: { schema_version, modified, regions,
+ * residual_risks, inspection_incomplete, inspection_gaps, signature,
+ * not_inspected } }`. `status` ∈ "removed" | "removed_unverified" |
+ * "nothing_found" | "skipped_encrypted" | "skipped_invalid_region" |
+ * "skipped_page_geometry" | "skipped_content" | "skipped_unsupported_text" |
+ * "skipped_verification". `removed` significa que el content stream directo ya
+ * no emite esos glifos, no que la región quedó limpia: mirar `residual_risks`,
+ * `inspection_incomplete` y `not_inspected`.
+ */
+export function remove_text_glyphs(input: Uint8Array, regions: any): any;
+
+/**
+ * Reemplaza texto reutilizando códigos ya dibujados por la misma fuente.
+ *
+ * `replacements`: array de `{ region, new_text, expected_text? }`. Devuelve
+ * `{ output: Uint8Array, report: {...} }`. `status` puede ser `replaced`,
+ * `nothing_found`, `skipped_no_reusable_code`, `skipped_ambiguous_mapping`,
+ * `skipped_unsupported_font`, `skipped_semantics`, `skipped_layout`,
+ * `skipped_stale_selection`, `skipped_encrypted`, `skipped_invalid_region`,
+ * `skipped_page_geometry`, `skipped_content`, `skipped_unsupported_text` o
+ * `skipped_verification`. `replaced` no afirma que el texto viejo desapareció
+ * de todas las superficies del PDF.
+ */
+export function replace_text_glyphs(input: Uint8Array, replacements: any): any;
+
+export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
+
+export interface InitOutput {
+    readonly memory: WebAssembly.Memory;
+    readonly arrange_pages: (a: number, b: number, c: any) => [number, number, number];
+    readonly edit_images: (a: number, b: number, c: any) => [number, number, number];
+    readonly list_images: (a: number, b: number) => [number, number, number];
+    readonly remove_text_glyphs: (a: number, b: number, c: any) => [number, number, number];
+    readonly replace_text_glyphs: (a: number, b: number, c: any) => [number, number, number];
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_exn_store: (a: number) => void;
+    readonly __externref_table_alloc: () => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
+    readonly __externref_table_dealloc: (a: number) => void;
+    readonly __wbindgen_start: () => void;
+}
+
+export type SyncInitInput = BufferSource | WebAssembly.Module;
+
+/**
+ * Instantiates the given `module`, which can either be bytes or
+ * a precompiled `WebAssembly.Module`.
+ *
+ * @param {{ module: SyncInitInput }} module - Passing `SyncInitInput` directly is deprecated.
+ *
+ * @returns {InitOutput}
+ */
+export function initSync(module: { module: SyncInitInput } | SyncInitInput): InitOutput;
+
+/**
+ * If `module_or_path` is {RequestInfo} or {URL}, makes a request and
+ * for everything else, calls `WebAssembly.instantiate` directly.
+ *
+ * @param {{ module_or_path: InitInput | Promise<InitInput> }} module_or_path - Passing `InitInput` directly is deprecated.
+ *
+ * @returns {Promise<InitOutput>}
+ */
+export default function __wbg_init (module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;

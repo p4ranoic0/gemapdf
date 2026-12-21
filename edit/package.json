@@ -1,0 +1,28 @@
+{
+  "name": "gema-wasm",
+  "type": "module",
+  "description": "WASM bindings for GemaPDF: pure-Rust portable PDF compression, no AGPL",
+  "version": "0.14.6",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/p4ranoic0/gemapdf"
+  },
+  "files": [
+    "gema_wasm_edit_bg.wasm",
+    "gema_wasm_edit.js",
+    "gema_wasm_edit.d.ts",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ],
+  "main": "gema_wasm_edit.js",
+  "types": "gema_wasm_edit.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ],
+  "keywords": [
+    "pdf",
+    "compression",
+    "wasm"
+  ]
+}
