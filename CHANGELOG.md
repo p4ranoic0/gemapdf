@@ -11,6 +11,12 @@ All notable changes to GemaPDF are documented in this file. The project follows
   and cover regions with black only when the entire requested page passes text,
   painting and residual-content checks. Ambiguous pages return `needs_raster`
   with stable reason codes and retain their original streams and resources.
+- Regional redaction accepts a strict ExtGState allowlist, resolves ICCBased
+  and Indexed colour spaces within object budgets, and bounds path patterns by
+  their painted paths. Stroke bounds include half line width, caps and miter
+  joins. Unknown graphics keys, unsafe text colours and direct shading still
+  require rasterization. Paragraph-line corpus checks cover Chrome Arial,
+  Quartz and ReportLab without rasterizing supported pages.
 - `gema-wasm` (`edit`): plain JS redaction contract with `Uint8Array` output and
   per-page decisions. Metadata and XMP remain outside regional inspection.
 

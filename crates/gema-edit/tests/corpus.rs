@@ -611,3 +611,74 @@ fn corpus_redact_text_regions() {
         );
     }
 }
+
+/// Cajas de la primera línea del párrafo obtenidas con pdftotext -bbox-layout;
+/// página 1, origen inferior izquierdo. Type 3 usa una franja sin el renglón vecino.
+#[test]
+fn corpus_redact_paragraph_line() {
+    for path in corpus_pdfs() {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let (x, y, width, height) = match name {
+            "chrome-arial.pdf" => (56.749998, 721.58999, 476.586051, 12.783476),
+            "chrome-headless.pdf" | "qpdf-objstm.pdf" => (56.749998, 721.16998, 466.74691, 13.5),
+            "jpx-cmyk-tiled.pdf" => (49.75, 739.473, 385.104, 10.675),
+            "qpdf-linearized.pdf" | "qpdf-uncompressed.pdf" | "reportlab.pdf" => {
+                (49.75, 741.3628, 367.977, 10.675)
+            }
+            "quartz-pdfkit.pdf" => (49.75, 739.429, 434.318, 13.458),
+            _ => continue, // Los PDFs nuevos siguen cubiertos por la prueba general del corpus.
+        };
+        let region = TextRegion {
+            id: "paragraph-line".into(),
+            page: 0,
+            x,
+            y,
+            width,
+            height,
+        };
+        let input = std::fs::read(&path).unwrap();
+        let before = remove_text_glyphs(&input, std::slice::from_ref(&region)).unwrap();
+        let result = gema_edit::redact_text_regions(&input, &[region]).unwrap();
+        let page = &result.pages[0];
+        let type3 = matches!(name, "chrome-headless.pdf" | "qpdf-objstm.pdf");
+        assert_eq!(
+            page.status,
+            if type3 {
+                gema_edit::PageRedactionStatus::NeedsRaster
+            } else {
+                gema_edit::PageRedactionStatus::Redacted
+            },
+            "{name}: {:?}",
+            page.reasons
+        );
+        if type3 {
+            assert_eq!(result.output, input);
+            assert!(page.reasons.contains(&"type3_font".into()));
+        } else {
+            assert!(page.reasons.is_empty(), "{name}: {:?}", page.reasons);
+            assert!(before.regions[0].removed_glyphs > 0);
+            // El recuadro se añade sobre exactamente el contenido verificado por el borrador.
+            let erased = Document::load_mem(&before.output).unwrap();
+            let out = Document::load_mem(&result.output).unwrap();
+            assert_eq!(
+                out.extract_text(&[1]).unwrap(),
+                erased.extract_text(&[1]).unwrap(),
+                "{name}"
+            );
+            assert!(
+                out.extract_text(&[1])
+                    .unwrap()
+                    .contains(if name == "jpx-cmyk-tiled.pdf" {
+                        "Prueba"
+                    } else {
+                        "Informe"
+                    }),
+                "{name}"
+            );
+        }
+        eprintln!(
+            "LINE_REDACTION {name}: {:?} {:?} glyphs={}",
+            page.status, page.reasons, before.regions[0].removed_glyphs
+        );
+    }
+}

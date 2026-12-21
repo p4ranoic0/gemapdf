@@ -1,7 +1,7 @@
 //! Censura conservadora y atómica por página, sin rasterizar.
 use std::collections::BTreeSet;
 
-use lopdf::{content::Content, dictionary, Document, Object, ObjectId, Stream};
+use lopdf::{content::Content, dictionary, Dictionary, Document, Object, ObjectId, Stream};
 
 use crate::images::{geometry::Affine, parser, Failure};
 use crate::inspect::{Inspector, ResidualRisk};
@@ -9,6 +9,9 @@ use crate::options::BudgetMeter;
 use crate::stream_read::{read_page_content_bounded, StreamReadError};
 use crate::text_removal::{is_referenced, remove_text_glyphs_inner};
 use crate::{EditError, EditOptions, LimitKind, RemovalStatus, TextRegion};
+
+mod graphics;
+use graphics::ColorSpace;
 
 /// Resultado de la censura de las páginas solicitadas.
 #[derive(Debug, Clone)]
@@ -333,7 +336,16 @@ fn inspect_page(
                         }
                     }
                 }
-                if inspect_paths(&content, &selected, reasons).is_none() {
+                if inspect_paths(
+                    &content,
+                    &selected,
+                    reasons,
+                    &mut inspector,
+                    resources,
+                    page,
+                )
+                .is_none()
+                {
                     reasons.push("inspection_incomplete".into());
                 }
             }
@@ -357,19 +369,32 @@ struct Graphics {
     ctm: Affine,
     width: f64,
     miter: f64,
+    cap: i64,
+    join: i64,
+    fill: ColorSpace,
+    stroke: ColorSpace,
+    text_mode: i64,
 }
 
 // Caja conservadora de los puntos de control, transformados al construir el path.
 // Incluye el ancho de trazo y las uniones; ignorar el clip sólo produce rechazos.
-fn inspect_paths(
+fn inspect_paths<'a>(
     content: &Content,
     regions: &[&TextRegion],
     reasons: &mut Vec<String>,
+    inspector: &mut Inspector<'a>,
+    resources: &[&'a Dictionary],
+    page: u32,
 ) -> Option<()> {
     let mut state = Graphics {
         ctm: Affine::IDENTITY,
         width: 1.,
         miter: 10.,
+        cap: 0,
+        join: 0,
+        fill: graphics::named_color(inspector, resources, page, b"DeviceGray", 0)?,
+        stroke: graphics::named_color(inspector, resources, page, b"DeviceGray", 0)?,
+        text_mode: 0,
     };
     let mut stack = Vec::new();
     let mut bounds: Option<[f64; 4]> = None;
@@ -382,13 +407,14 @@ fn inspect_paths(
             if v.len() != n {
                 return None;
             }
-            v.iter()
-                .map(|x| {
-                    let n = f64::from(x.as_float().ok()?);
-                    n.is_finite().then_some(n)
-                })
-                .collect()
+            v.iter().map(graphics::number).collect()
         };
+        if matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"")
+            && (!state.fill.text_safe()
+                || (matches!(state.text_mode, 1 | 2 | 5 | 6) && !state.stroke.text_safe()))
+        {
+            reasons.push("text_color_space".into());
+        }
         match op.operator.as_str() {
             "q" if v.is_empty() && !in_text => stack.push(state),
             "Q" if v.is_empty() && !in_text => state = stack.pop()?,
@@ -443,17 +469,30 @@ fn inspect_paths(
                     return None;
                 }
                 let stroke = !matches!(op.operator.as_str(), "f" | "F" | "f*");
-                let scale = state.ctm.0[..4].iter().map(|v| v * v).sum::<f64>().sqrt();
-                let margin = 1.
-                    + if stroke {
-                        state.width.max(1.) * state.miter.max(2.) * scale
+                let mut b = bounds;
+                if stroke {
+                    let join = if state.join == 0 { state.miter } else { 1. };
+                    let cap = if state.cap == 2 {
+                        std::f64::consts::SQRT_2
                     } else {
-                        0.
+                        1.
                     };
-                if !margin.is_finite() {
-                    return None;
+                    let width = if state.width == 0. { 1. } else { state.width };
+                    let radius = width / 2. * join.max(cap);
+                    let [a, by, c, d, _, _] = state.ctm.0;
+                    let dx = radius * a.hypot(c);
+                    let dy = radius * by.hypot(d);
+                    if !dx.is_finite() || !dy.is_finite() {
+                        return None;
+                    }
+                    if let Some(bounds) = &mut b {
+                        bounds[0] -= dx;
+                        bounds[2] += dx;
+                        bounds[1] -= dy;
+                        bounds[3] += dy;
+                    }
                 }
-                if bounds.is_some_and(|b| touches(b, regions, margin)) {
+                if b.is_some_and(|b| touches(b, regions, 1.)) {
                     reasons.push("path_in_region".into());
                 }
                 bounds = None;
@@ -479,6 +518,7 @@ fn inspect_paths(
                 if v.len() != 1 || !(0..=7).contains(&v[0].as_i64().ok()?) {
                     return None;
                 }
+                state.text_mode = v[0].as_i64().ok()?;
             }
             "Tm" => {
                 numbers(6)?;
@@ -522,46 +562,84 @@ fn inspect_paths(
                 }
                 v[2].as_str().ok()?;
             }
-            // gs puede cambiar fuente, métricas, máscara o transparencia; los
-            // patrones pueden esconder pintura no inspeccionada. Rechazo seguro.
-            "gs" | "SCN" | "scn" => return None,
+            "gs" => {
+                if v.len() != 1 {
+                    return None;
+                }
+                graphics::extgstate(inspector, resources, page, v[0].as_name().ok()?, &mut state)?;
+            }
             "CS" | "cs" => {
-                if v.len() != 1
-                    || !matches!(
-                        v[0].as_name().ok()?,
-                        b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK"
-                    )
-                {
+                if v.len() != 1 {
+                    return None;
+                }
+                let color =
+                    graphics::named_color(inspector, resources, page, v[0].as_name().ok()?, 0)?;
+                if op.operator == "cs" {
+                    state.fill = color;
+                } else {
+                    state.stroke = color;
+                }
+            }
+            "G" | "g" | "RG" | "rg" | "K" | "k" => {
+                let (n, name): (usize, &[u8]) = match op.operator.as_str() {
+                    "G" | "g" => (1, b"DeviceGray"),
+                    "RG" | "rg" => (3, b"DeviceRGB"),
+                    _ => (4, b"DeviceCMYK"),
+                };
+                numbers(n)?;
+                let color = graphics::named_color(inspector, resources, page, name, 0)?;
+                if matches!(op.operator.as_str(), "g" | "rg" | "k") {
+                    state.fill = color;
+                } else {
+                    state.stroke = color;
+                }
+            }
+            "i" => {
+                if !(0. ..=100.).contains(&numbers(1)?[0]) {
                     return None;
                 }
             }
-            "G" | "g" | "i" => {
-                numbers(1)?;
-            }
-            "RG" | "rg" => {
-                numbers(3)?;
-            }
-            "K" | "k" => {
-                numbers(4)?;
-            }
-            "SC" | "sc" => {
-                numbers(v.len())?;
+            "SC" | "sc" | "SCN" | "scn" => {
+                let color = if matches!(op.operator.as_str(), "sc" | "scn") {
+                    state.fill
+                } else {
+                    state.stroke
+                };
+                graphics::color_values(
+                    inspector,
+                    resources,
+                    page,
+                    color,
+                    v,
+                    matches!(op.operator.as_str(), "scn" | "SCN"),
+                )?;
             }
             "J" | "j" => {
                 if v.len() != 1 || !(0..=2).contains(&v[0].as_i64().ok()?) {
                     return None;
+                }
+                if op.operator == "J" {
+                    state.cap = v[0].as_i64().ok()?;
+                } else {
+                    state.join = v[0].as_i64().ok()?;
                 }
             }
             "d" => {
                 if v.len() != 2 {
                     return None;
                 }
-                for dash in v[0].as_array().ok()? {
-                    if !dash.as_float().ok()?.is_finite() || dash.as_float().ok()? < 0. {
+                // Los guiones conservan la caja de todo el path, incluyendo
+                // la expansión de los caps en cada extremo de un dash.
+                let pattern = v[0].as_array().ok()?;
+                let mut positive = pattern.is_empty();
+                for dash in pattern {
+                    let value = dash.as_float().ok()?;
+                    if !value.is_finite() || value < 0. {
                         return None;
                     }
+                    positive |= value > 0.;
                 }
-                if !v[1].as_float().ok()?.is_finite() {
+                if !positive || !v[1].as_float().ok()?.is_finite() || v[1].as_float().ok()? < 0. {
                     return None;
                 }
             }

@@ -153,7 +153,6 @@ fn inline_images_shading_and_unknown_graphics_are_rejected() {
         (b" /Sh sh", "shading"),
         (b" /GS gs", "inspection_incomplete"),
         (b" 1 2 mystery", "inspection_incomplete"),
-        (b" /Pattern cs", "inspection_incomplete"),
         (b" /Span BMC", "inspection_incomplete"),
         (b" EMC", "inspection_incomplete"),
         (b" q", "inspection_incomplete"),
@@ -397,4 +396,467 @@ fn contents_arrays_and_graphics_state_across_streams_are_supported() {
     let text = doc.extract_text(&[1]).unwrap();
     assert!(!text.contains("Secreto"));
     assert!(text.contains("Publico"));
+}
+
+fn resource_map(f: &mut Fixture, page: lopdf::ObjectId, kind: &str, map: lopdf::Dictionary) {
+    f.doc
+        .get_dictionary_mut(page)
+        .unwrap()
+        .get_mut(b"Resources")
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set(kind, map);
+}
+
+fn assert_redacted(input: &[u8]) {
+    let result = redact_text_regions(input, &[region(0)]).unwrap();
+    assert_eq!(
+        result.pages[0].status,
+        PageRedactionStatus::Redacted,
+        "{:?}",
+        result.pages
+    );
+    assert!(result.pages[0].reasons.is_empty());
+    let doc = Document::load_mem(&result.output).unwrap();
+    let text = doc.extract_text(&[1]).unwrap();
+    assert!(!text.contains("Secreto"), "{text}");
+    assert!(text.contains("Publico"), "{text}");
+}
+
+fn with_graphics_state(key: &str, value: Object) -> Vec<u8> {
+    let mut f = Fixture::new();
+    let page = f.text_page(&[b"/GS gs ".as_slice(), TEXT].concat());
+    let mut state = lopdf::Dictionary::new();
+    state.set(key, value);
+    let state = f.doc.add_object(state);
+    resource_map(&mut f, page, "ExtGState", dictionary! { "GS" => state });
+    f.bytes()
+}
+
+#[test]
+fn extgstate_accepts_each_whitelisted_key_with_valid_values() {
+    for (key, value) in [
+        ("Type", Object::Name(b"ExtGState".to_vec())),
+        ("BM", Object::Name(b"Normal".to_vec())),
+        ("BM", Object::Name(b"Compatible".to_vec())),
+        ("ca", 0.5.into()),
+        ("CA", 0.5.into()),
+        ("LW", 2.into()),
+        ("LC", 2.into()),
+        ("LJ", 2.into()),
+        ("ML", 4.into()),
+        (
+            "D",
+            Object::Array(vec![Object::Array(vec![3.into(), 2.into()]), 0.into()]),
+        ),
+        ("RI", Object::Name(b"Perceptual".to_vec())),
+        ("FL", 50.into()),
+        ("SM", 0.5.into()),
+        ("SA", true.into()),
+        ("OP", true.into()),
+        ("op", true.into()),
+        ("OPM", 1.into()),
+        ("SMask", Object::Name(b"None".to_vec())),
+    ] {
+        assert_redacted(&with_graphics_state(key, value));
+    }
+}
+
+#[test]
+fn extgstate_rejects_each_dangerous_or_unknown_key() {
+    for key in [
+        "SMask", "TR", "TR2", "Font", "BG", "BG2", "UCR", "UCR2", "HT", "Unknown", "AIS", "TK",
+    ] {
+        assert_rejected(
+            &with_graphics_state(key, Object::Dictionary(dictionary! {})),
+            "inspection_incomplete",
+        );
+    }
+    assert_rejected(
+        &with_graphics_state("SMask", Object::Name(b"Alpha".to_vec())),
+        "inspection_incomplete",
+    );
+}
+
+#[test]
+fn extgstate_validates_values_instead_of_only_the_keys() {
+    for (key, value) in [
+        ("Type", Object::Name(b"Wrong".to_vec())),
+        ("BM", Object::Name(b"Multiply".to_vec())),
+        ("ca", 2.into()),
+        ("CA", (-1).into()),
+        ("LW", (-1).into()),
+        ("LC", 3.into()),
+        ("LJ", 3.into()),
+        ("ML", 0.5.into()),
+        (
+            "D",
+            Object::Array(vec![Object::Array(vec![0.into()]), 0.into()]),
+        ),
+        (
+            "D",
+            Object::Array(vec![Object::Array(vec![(-1).into()]), 0.into()]),
+        ),
+        (
+            "D",
+            Object::Array(vec![Object::Array(vec![1.into()]), (-1).into()]),
+        ),
+        ("RI", Object::Name(b"Unknown".to_vec())),
+        ("FL", 101.into()),
+        ("SM", 2.into()),
+        ("SA", 1.into()),
+        ("OP", 1.into()),
+        ("op", 1.into()),
+        ("OPM", 2.into()),
+    ] {
+        assert_rejected(&with_graphics_state(key, value), "inspection_incomplete");
+    }
+}
+
+#[test]
+fn extgstate_values_are_resolved_with_budget_and_cycles_fail_closed() {
+    let mut f = Fixture::new();
+    let page = f.text_page(&[b"/GS gs ".as_slice(), TEXT].concat());
+    let width = f.doc.add_object(2);
+    let state = f.doc.add_object(dictionary! { "LW" => width, "D" => vec![Object::Array(vec![3.into(), 2.into()]), 0.into()] });
+    let alias = f.doc.add_object(Object::Reference(state));
+    resource_map(&mut f, page, "ExtGState", dictionary! { "GS" => alias });
+    assert_redacted(&f.bytes());
+    f.doc.objects.insert(state, Object::Reference(alias));
+    assert_rejected(&f.bytes(), "inspection_incomplete");
+}
+
+#[test]
+fn extgstate_stroke_width_miter_caps_and_dashes_affect_bounds_and_restore_with_q() {
+    for (dict, ops) in [
+        (
+            dictionary! { "LW" => 40, "LJ" => 2 },
+            b" /GS gs 80 700 m 80 710 l S".as_slice(),
+        ),
+        (
+            dictionary! { "LW" => 2, "ML" => 20, "LJ" => 0 },
+            b" /GS gs 80 700 m 80 710 l S",
+        ),
+        (
+            dictionary! { "LW" => 40, "LC" => 2, "D" => vec![Object::Array(vec![3.into(), 20.into()]), 0.into()] },
+            b" /GS gs 80 700 m 80 710 l S",
+        ),
+        (
+            dictionary! { "LW" => 40 },
+            b" q 2 0 0 1 0 0 cm /GS gs 30 700 m 30 710 l S Q",
+        ),
+    ] {
+        let mut f = Fixture::new();
+        let page = f.text_page(TEXT);
+        let state = f.doc.add_object(dict);
+        resource_map(&mut f, page, "ExtGState", dictionary! { "GS" => state });
+        append(&mut f, page, ops);
+        assert_rejected(&f.bytes(), "path_in_region");
+    }
+    let mut f = Fixture::new();
+    let page = f.text_page(TEXT);
+    let state = f.doc.add_object(dictionary! { "LW" => 100, "ML" => 20 });
+    resource_map(&mut f, page, "ExtGState", dictionary! { "GS" => state });
+    append(&mut f, page, b" q /GS gs Q 2 w 2 j 80 700 m 80 710 l S");
+    assert_redacted(&f.bytes());
+    // A 2 pt del eje: LW/2=1 más el margen=1 toca; a 2.1 pt queda fuera.
+    for (x, expected) in [
+        (93., PageRedactionStatus::NeedsRaster),
+        (92.9, PageRedactionStatus::Redacted),
+    ] {
+        let mut f = Fixture::new();
+        let page = f.text_page(TEXT);
+        append(
+            &mut f,
+            page,
+            format!(" 2 w 2 j {x} 700 m {x} 710 l S").as_bytes(),
+        );
+        let result = redact_text_regions(&f.bytes(), &[region(0)]).unwrap();
+        assert_eq!(result.pages[0].status, expected);
+    }
+}
+
+fn icc(f: &mut Fixture, n: i64, alternate: Option<&str>) -> Object {
+    let mut dict = dictionary! { "N" => n };
+    if let Some(alternate) = alternate {
+        dict.set("Alternate", alternate);
+    }
+    let profile = f.doc.add_object(Stream::new(dict, vec![0; 32]));
+    Object::Array(vec![
+        Object::Name(b"ICCBased".to_vec()),
+        Object::Reference(profile),
+    ])
+}
+
+#[test]
+fn iccbased_and_indexed_device_or_icc_text_are_accepted() {
+    for (n, alternate, operands) in [
+        (1, "DeviceGray", "0"),
+        (3, "DeviceRGB", "0 0 0"),
+        (4, "DeviceCMYK", "0 0 0 1"),
+    ] {
+        for omit_alternate in [false, true] {
+            let mut f = Fixture::new();
+            let page = f.text_page(&[format!("/CS cs {operands} scn ").as_bytes(), TEXT].concat());
+            let color = icc(&mut f, n, (!omit_alternate).then_some(alternate));
+            let id = f.doc.add_object(color);
+            resource_map(&mut f, page, "ColorSpace", dictionary! { "CS" => id });
+            assert_redacted(&f.bytes());
+        }
+        for use_icc in [false, true] {
+            let mut f = Fixture::new();
+            let page = f.text_page(&[b"/CS cs 1 scn ".as_slice(), TEXT].concat());
+            let base = if use_icc {
+                icc(&mut f, n, Some(alternate))
+            } else {
+                Object::Name(alternate.as_bytes().to_vec())
+            };
+            let color = Object::Array(vec![
+                Object::Name(b"Indexed".to_vec()),
+                base,
+                1.into(),
+                Object::String(vec![0; n as usize * 2], lopdf::StringFormat::Literal),
+            ]);
+            resource_map(&mut f, page, "ColorSpace", dictionary! { "CS" => color });
+            assert_redacted(&f.bytes());
+        }
+    }
+}
+
+#[test]
+fn invalid_icc_and_indexed_spaces_are_rejected() {
+    for (n, alternate) in [
+        (2, "DeviceRGB"),
+        (3, "Pattern"),
+        (3, "DeviceGray"),
+        (3, "Unknown"),
+    ] {
+        let mut f = Fixture::new();
+        let page = f.text_page(&[b"/CS cs 0 0 0 sc ".as_slice(), TEXT].concat());
+        let color = icc(&mut f, n, Some(alternate));
+        resource_map(&mut f, page, "ColorSpace", dictionary! { "CS" => color });
+        assert_rejected(&f.bytes(), "inspection_incomplete");
+    }
+    for high in [-1, 256] {
+        let mut f = Fixture::new();
+        let page = f.text_page(&[b"/CS cs 0 sc ".as_slice(), TEXT].concat());
+        resource_map(
+            &mut f,
+            page,
+            "ColorSpace",
+            dictionary! { "CS" => vec![Object::Name(b"Indexed".to_vec()), Object::Name(b"DeviceRGB".to_vec()), high.into(), Object::String(vec![0; 6], lopdf::StringFormat::Literal)] },
+        );
+        assert_rejected(&f.bytes(), "inspection_incomplete");
+    }
+}
+
+#[test]
+fn color_aliases_inherited_resources_and_reference_budgets_are_respected() {
+    let mut f = Fixture::new();
+    let page = f.text_page(&[b"/Alias cs 0 scn ".as_slice(), TEXT].concat());
+    let color = icc(&mut f, 1, Some("DeviceGray"));
+    let id = f.doc.add_object(color);
+    resource_map(
+        &mut f,
+        page,
+        "ColorSpace",
+        dictionary! { "Alias" => "CS", "CS" => id },
+    );
+    let resources = f
+        .doc
+        .get_dictionary_mut(page)
+        .unwrap()
+        .remove(b"Resources")
+        .unwrap();
+    let resources = f.doc.add_object(resources);
+    f.set_pages("Resources", resources);
+    let input = f.bytes();
+    assert_redacted(&input);
+    let mut opts = EditOptions::default();
+    opts.budget.max_reference_depth = 1;
+    let result = redact_text_regions_with(&input, &[region(0)], &opts).unwrap();
+    assert_eq!(result.pages[0].status, PageRedactionStatus::NeedsRaster);
+    assert_eq!(result.output, input);
+
+    let mut f = Fixture::new();
+    let page = f.text_page(&[b"/Alias cs ".as_slice(), TEXT].concat());
+    resource_map(
+        &mut f,
+        page,
+        "ColorSpace",
+        dictionary! { "Alias" => "Alias" },
+    );
+    assert_rejected(&f.bytes(), "inspection_incomplete");
+}
+
+fn pattern(f: &mut Fixture, page: lopdf::ObjectId) {
+    let pattern = f.doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "Pattern", "PatternType" => 1, "PaintType" => 1, "TilingType" => 1,
+            "BBox" => vec![0.into(), 0.into(), 1.into(), 1.into()], "XStep" => 1, "YStep" => 1,
+            "Resources" => dictionary! {},
+        },
+        b"0 0 1 rg 0 0 1 1 re f".to_vec(),
+    ));
+    resource_map(f, page, "Pattern", dictionary! { "P" => pattern });
+}
+
+#[test]
+fn pattern_path_fills_use_path_bounds_and_state_restoration() {
+    for (ops, accepted) in [
+        (b"q /Pattern cs /P scn 10 10 5 5 re f Q ".as_slice(), true),
+        (b"q /Pattern cs /P scn 95 695 50 20 re f Q ", false),
+        (b"q /Pattern cs /P scn 10 10 5 5 re f Q /Sh sh ", false),
+    ] {
+        let mut f = Fixture::new();
+        let page = f.text_page(&[ops, TEXT].concat());
+        pattern(&mut f, page);
+        let input = f.bytes();
+        if accepted {
+            assert_redacted(&input);
+        } else {
+            assert_rejected(
+                &input,
+                if ops.windows(2).any(|w| w == b"sh") {
+                    "shading"
+                } else {
+                    "path_in_region"
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn separation_devicen_and_pattern_are_rejected_when_used_by_text() {
+    for family in ["Separation", "DeviceN", "Pattern"] {
+        let mut f = Fixture::new();
+        let name = Object::Name(b"Spot".to_vec());
+        let color = if family == "Pattern" {
+            Object::Name(b"Pattern".to_vec())
+        } else {
+            Object::Array(vec![
+                Object::Name(family.as_bytes().to_vec()),
+                if family == "Separation" {
+                    name
+                } else {
+                    Object::Array(vec![name])
+                },
+                Object::Name(b"DeviceGray".to_vec()),
+                Object::Dictionary(dictionary! { "FunctionType" => 2 }),
+            ])
+        };
+        let prefix = if family == "Pattern" {
+            b"/CS cs /P scn ".as_slice()
+        } else {
+            b"/CS cs 0 scn "
+        };
+        let page = f.text_page(&[prefix, TEXT].concat());
+        pattern(&mut f, page);
+        resource_map(&mut f, page, "ColorSpace", dictionary! { "CS" => color });
+        assert_rejected(&f.bytes(), "text_color_space");
+    }
+}
+
+#[test]
+fn uncolored_path_patterns_and_stroke_colors_obey_text_rendering_mode() {
+    let mut f = Fixture::new();
+    let page = f.text_page(&[b"q /CS cs 0 0 1 /P scn 10 10 5 5 re f Q ".as_slice(), TEXT].concat());
+    pattern(&mut f, page);
+    resource_map(
+        &mut f,
+        page,
+        "ColorSpace",
+        dictionary! { "CS" => vec![Object::Name(b"Pattern".to_vec()), Object::Name(b"DeviceRGB".to_vec())] },
+    );
+    let id = f
+        .doc
+        .get_dictionary(page)
+        .unwrap()
+        .get(b"Resources")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"Pattern")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"P")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let stream = f.doc.get_object_mut(id).unwrap().as_stream_mut().unwrap();
+    stream.dict.set("PaintType", 2);
+    stream.set_content(b"0 0 1 1 re f".to_vec());
+    assert_redacted(&f.bytes());
+
+    let mut f = Fixture::new();
+    let page = f.text_page(&[b"/Pattern CS /P SCN 1 Tr ".as_slice(), TEXT].concat());
+    pattern(&mut f, page);
+    assert_rejected(&f.bytes(), "text_color_space");
+}
+
+#[test]
+fn malformed_and_unresolved_graphics_resources_fail_closed() {
+    for kind in ["ExtGState", "ColorSpace", "Pattern"] {
+        let prefix: &[u8] = match kind {
+            "ExtGState" => b"/R gs ",
+            "ColorSpace" => b"/R cs ",
+            _ => b"/Pattern cs /R scn ",
+        };
+        let mut f = Fixture::new();
+        let page = f.text_page(&[prefix, TEXT].concat());
+        resource_map(
+            &mut f,
+            page,
+            kind,
+            dictionary! { "R" => Object::Reference((999,0)) },
+        );
+        assert_rejected(&f.bytes(), "inspection_incomplete");
+    }
+    // El espacio por defecto tampoco puede convertir el negro de la cubierta en un patrón.
+    let mut f = Fixture::new();
+    let page = f.text_page(TEXT);
+    resource_map(
+        &mut f,
+        page,
+        "ColorSpace",
+        dictionary! { "DefaultGray" => "Pattern" },
+    );
+    assert_rejected(&f.bytes(), "inspection_incomplete");
+
+    let mut f = Fixture::new();
+    let page = f.text_page(&[b"/CS cs 0 scn ".as_slice(), TEXT].concat());
+    resource_map(
+        &mut f,
+        page,
+        "ColorSpace",
+        dictionary! { "CS" => vec![Object::Name(b"Indexed".to_vec()), Object::Name(b"DeviceRGB".to_vec()), 1.into(), Object::String(vec![0;1], lopdf::StringFormat::Literal)] },
+    );
+    assert_rejected(&f.bytes(), "inspection_incomplete");
+}
+
+#[test]
+fn fractional_line_width_uses_half_width_without_rounding_up() {
+    let mut f = Fixture::new();
+    let page = f.text_page(TEXT);
+    append(&mut f, page, b" 0.5 w 2 j 93.7 700 m 93.7 710 l S");
+    assert_redacted(&f.bytes());
+}
+
+#[test]
+fn large_integer_stroke_geometry_does_not_round_through_f32() {
+    let mut f = Fixture::new();
+    let page = f.text_page(TEXT);
+    let state = f
+        .doc
+        .add_object(dictionary! { "LW" => 1_000_000_031_i64, "LJ" => 2 });
+    resource_map(&mut f, page, "ExtGState", dictionary! { "GS" => state });
+    append(&mut f, page, b" /GS gs -499999920 700 m -499999920 710 l S");
+    assert_rejected(&f.bytes(), "path_in_region");
+    assert_rejected(
+        &with_graphics_state("LW", 9_007_199_254_740_993_i64.into()),
+        "inspection_incomplete",
+    );
 }
