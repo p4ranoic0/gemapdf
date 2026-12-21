@@ -108,15 +108,15 @@
 #             techo subido por decisión de HG (2026-12-20): sólo el bump de versión; el arreglo
 #             cabía (1849723). Medido en macOS.
 #
-#   Unreleased partición compress/edit (2026-12-20)                  1849921       0  725390     0
-#              compress: 1506762 crudo / 596774 gzip-9; edit: 980407 / 393423.
-#              Artefactos con --out-name propio; completo sin crecimiento. Los techos nuevos
-#              los decide HG; se fijan a los bytes medidos (redondeo hacia arriba al byte).
+#   0.14.6    partición compress/edit (2026-12-20)                          1849723    -198  725394    +4
+#             compress: 1506564 crudo / 596818 gzip-9; edit: 980407 / 393423.
+#             Artefactos con --out-name propio. Techos bajados a lo medido tras el bump,
+#             por decisión de HG (2026-12-20). Medido en macOS.
 #
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1849921}"
+CEILING="${1:-1849723}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 for variant in full compress edit; do
@@ -128,7 +128,7 @@ for variant in full compress edit; do
       build_args=(--target web)
       ;;
     compress)
-      ceiling=1506762
+      ceiling=1506564
       out_dir=pkg-compress
       out_name=gema_wasm_compress
       build_args=(--target web -- --no-default-features --features compress)

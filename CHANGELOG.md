@@ -3,7 +3,7 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.14.6 — 2026-12-20
 
 ### Added
 
