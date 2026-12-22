@@ -3,6 +3,38 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.14.8 — 2026-12-22
+
+### Fixed
+
+- Regional redaction now rejects surviving glyph ink touching a selection,
+  including character/word spacing, transformed text and unsupported negative
+  or zero text scales. Stroked text conservatively requires rasterization.
+  Consecutive removed advances are coalesced across strings and adjacent Tj/TJ;
+  unused terminal advances disappear. State changes that prevent safe merging
+  require rasterization. Aggregate widths and surviving positions
+  remain observable, as documented on the redaction API.
+- Redaction, text removal and replacement prune unreachable PDF objects before
+  saving modified documents. Overlapping removal regions each count their hits.
+- Successful regional redaction sanitizes document Info and catalog XMP, removes
+  Metadata/PieceInfo/Thumb from accepted pages, and strips ActualText/Alt/E/T
+  from their associated or ambiguous structure elements while retaining the tree.
+  No accepted page means byte-identical output. BDC alternative text, attachments,
+  AF, outlines, nonempty form values/XFA, and illegible/cyclic data still require
+  rasterization. UTF-8 and UTF-16BE tests scan every output object and stream.
+- Glyph ink envelopes include at least 0.75 em ascent and -0.2 em descent, even
+  with zero or inverted descriptor metrics. Proven blank spaces are distinguished
+  from code 32 remapped to a painted glyph. A deterministic independent oracle
+  covers 2,000 cases of spacing, scaling, rise, rotated matrices and TJ kerning.
+- Signature flattening copies inherited resources, allocates unused XObject
+  names and selects the active appearance. Visible signature widgets flatten
+  when signed or when their active appearance paints an image, inline image,
+  vector path, shading or nonempty text, including nested Forms. Undecodable or
+  over-budget appearances flatten conservatively. Only unsigned blank/absent
+  appearances stay pending, retaining AcroForm settings and remaining fields.
+  Regression coverage includes signing, compressing, signing again and compressing
+  without replacing the first visible signature image.
+
 ## 0.14.7 — 2026-12-20
 
 ### Added

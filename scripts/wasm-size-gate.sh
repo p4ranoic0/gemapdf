@@ -118,10 +118,15 @@
 #             techos subidos por decisión de HG (2026-12-20): el sitio deja de convertir en
 #             JPEG las páginas censuradas que sólo tienen texto (6 de 8 PDFs del corpus). Medido en macOS.
 #
+#   0.14.8    censura sin texto recuperable y firmas que no se pierden al aplanar  1945859  +47100  759732 +15989
+#             compress: 1515287 (+8723) / 600987 gzip-9; edit: 1068485 (+38139) / 425601.
+#             techos subidos por decisión de HG (2026-12-22): son correcciones de fuga de datos y de
+#             pérdida de firmas visibles. Medido en macOS desde un worktree.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1898759}"
+CEILING="${1:-1945859}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 for variant in full compress edit; do
@@ -133,13 +138,13 @@ for variant in full compress edit; do
       build_args=(--target web)
       ;;
     compress)
-      ceiling=1506564
+      ceiling=1515287
       out_dir=pkg-compress
       out_name=gema_wasm_compress
       build_args=(--target web -- --no-default-features --features compress)
       ;;
     edit)
-      ceiling=1030346
+      ceiling=1068485
       out_dir=pkg-edit
       out_name=gema_wasm_edit
       build_args=(--target web -- --no-default-features --features edit)
