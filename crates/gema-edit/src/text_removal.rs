@@ -75,8 +75,8 @@ pub enum RemovalStatus {
     ///
     /// Alcance real: glifos upright, sin recorte y reescribibles. El guard
     /// rechaza `render_mode >= 4`, glifos girados y texto sin ajuste `TJ`.
-    /// No se eliminan operadores: se reescriben operandos y cada glifo se
-    /// sustituye por el desplazamiento `TJ` equivalente.
+    /// Los avances consecutivos se agrupan en `TJ` para conservar las posiciones
+    /// de los glifos restantes. Los avances sin consumidor se eliminan.
     Removed,
     /// Se borraron glifos, pero en la página hay texto sin medir (otra fuente,
     /// un Form XObject…) que podría caer dentro de la región.
@@ -360,6 +360,7 @@ pub(crate) fn remove_text_glyphs_inner(
         ));
     }
     let mut output = Vec::new();
+    doc.prune_objects();
     doc.save_to(&mut output)
         .map_err(|e| EditError::Io(e.to_string()))?;
     Ok(finish(output, reports, true, risks, gaps, signature))
@@ -472,7 +473,6 @@ fn erase_on_page(
             } else {
                 hits[slot].push(glyph_index);
             }
-            break;
         }
     }
 
@@ -529,7 +529,10 @@ fn erase_on_page(
     let Some(operations) = rewrite_operations(&content.operations, &before, &erase) else {
         return Ok(failed(statuses, RemovalStatus::SkippedContent));
     };
-    let Ok(bytes) = (Content { operations }).encode() else {
+    let Some(content) = hide_removed_widths(Content { operations }) else {
+        return Ok(failed(statuses, RemovalStatus::SkippedContent));
+    };
+    let Ok(bytes) = content.encode() else {
         return Ok(failed(statuses, RemovalStatus::SkippedContent));
     };
 
@@ -771,6 +774,105 @@ fn rewrite_operations(
         }
     }
     Some(output)
+}
+
+// Sólo fusionar operadores adyacentes: cambiar parámetros entre ellos cambia
+// la unidad del avance. El llamador de censura rechaza los totales necesarios
+// que queden separados; el borrado normal sólo conserva las posiciones.
+pub(crate) fn hide_removed_widths(content: Content) -> Option<Content> {
+    use lopdf::content::Operation;
+    let mut output: Vec<Operation> = Vec::new();
+    for op in content.operations {
+        match op.operator.as_str() {
+            "Tj" if op.operands.len() != 1 || op.operands[0].as_str().is_err() => return None,
+            "TJ" => {
+                let [Object::Array(items)] = op.operands.as_slice() else {
+                    return None;
+                };
+                if items.iter().any(|o| {
+                    !matches!(o, Object::String(..)) && !o.as_float().is_ok_and(|n| n.is_finite())
+                }) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        let joins_previous = output.last().is_some_and(|o| o.operator == "TJ");
+        let items = match (op.operator.as_str(), op.operands.first()) {
+            ("Tj", Some(Object::String(..))) if joins_previous => {
+                Some(vec![op.operands[0].clone()])
+            }
+            ("TJ", Some(Object::Array(items))) => Some(items.clone()),
+            _ => None,
+        };
+        if let Some(mut items) = items {
+            if let Some(previous) = output.pop_if(|o| o.operator == "Tj") {
+                items.insert(0, previous.operands[0].clone());
+            }
+            if let Some(last) = output.last_mut().filter(|o| o.operator == "TJ") {
+                last.operands[0]
+                    .as_array_mut()
+                    .expect("TJ verificado")
+                    .append(&mut items);
+            } else {
+                output.push(Operation::new("TJ", vec![Object::Array(items)]));
+            }
+        } else {
+            output.push(op);
+        }
+    }
+    let mut terminal = true;
+    for index in (0..output.len()).rev() {
+        // ET o un reinicio de posición descartan el avance. Los otros operadores
+        // se conservan; si separan totales necesarios, la página exige fallback.
+        let op = &mut output[index];
+        if matches!(
+            op.operator.as_str(),
+            "ET" | "Tm" | "Td" | "TD" | "T*" | "'" | "\""
+        ) {
+            terminal = true;
+        }
+        if op.operator == "Tj" {
+            terminal = false;
+        }
+        if op.operator != "TJ" {
+            continue;
+        }
+        let items = op.operands[0].as_array_mut().expect("TJ construido aquí");
+        let mut compact = Vec::new();
+        let mut total = 0.;
+        for item in items.drain(..) {
+            let number = match &item {
+                Object::Integer(n) => Some(*n as f64),
+                Object::Real(n) => Some(f64::from(*n)),
+                _ => None,
+            };
+            if let Some(n) = number {
+                total += n;
+            } else if !matches!(&item, Object::String(b, _) if b.is_empty()) {
+                if total != 0. {
+                    compact.push(Object::Real(total as f32));
+                    total = 0.;
+                }
+                compact.push(item);
+            }
+        }
+        if !terminal && total != 0. {
+            compact.push(Object::Real(total as f32));
+        }
+        terminal &= !compact
+            .iter()
+            .any(|o| matches!(o, Object::String(b, _) if !b.is_empty()));
+        *items = compact;
+    }
+    output.retain(|o| {
+        o.operator != "TJ"
+            || !o.operands[0]
+                .as_array()
+                .expect("TJ construido aquí")
+                .is_empty()
+    });
+    Some(Content { operations: output })
 }
 
 /// Parte una cadena en tramos conservados y números equivalentes a los glifos

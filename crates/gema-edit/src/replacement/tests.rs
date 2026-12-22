@@ -802,3 +802,26 @@ fn replacement_report_golden() {
             "el esquema v{REPLACEMENT_REPORT_SCHEMA_VERSION} cambió; si es intencional, subir la versión y regenerar"
         );
 }
+
+#[test]
+fn review_2_replacement_prunes_orphan_content() {
+    let input = varying_width_fixture();
+    let mut doc = Document::load_mem(&input).unwrap();
+    let orphan = doc.add_object(Stream::new(
+        dictionary! {},
+        b"BT (secreto viejo) Tj ET".to_vec(),
+    ));
+    let mut input = Vec::new();
+    doc.save_to(&mut input).unwrap();
+    let result = replace_text_glyphs(
+        &input,
+        &[varying_replacement("10")],
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert!(result.modified);
+    assert!(!Document::load_mem(&result.output)
+        .unwrap()
+        .objects
+        .contains_key(&orphan));
+}

@@ -28,6 +28,10 @@ pub(crate) struct Glyph {
     pub code_len: u8,
     pub origin: (f64, f64),
     pub advance: f64,
+    /// Caja de tinta aproximada, sin espaciado Tc/Tw, en espacio de página.
+    pub ink_bounds: [f64; 4],
+    /// Falso sólo para un espacio demostrado por la codificación, no por ToUnicode.
+    pub has_ink: bool,
     pub font_size_eff: f64,
     pub font_res_name: Vec<u8>,
     /// Modo de pintado (`Tr`). De 4 a 7 el glifo también recorta: quitarlo
@@ -152,6 +156,7 @@ enum FontMetrics {
         first_char: i64,
         widths: Vec<f64>,
         missing_width: f64,
+        space_is_blank: bool,
     },
     Type0 {
         widths: HashMap<u16, f64>,
@@ -179,6 +184,7 @@ impl FontMetrics {
                 first_char,
                 widths,
                 missing_width,
+                ..
             } => {
                 let index = i64::from(code) - *first_char;
                 if index >= 0 {
@@ -500,6 +506,16 @@ fn metrics_for_font(doc: &Document, resource_name: &[u8], dict: &Dictionary) -> 
                 first_char,
                 widths,
                 missing_width: missing_width(doc, dict),
+                space_is_blank: dict.has(b"Encoding")
+                    && dict
+                        .get(b"FontDescriptor")
+                        .ok()
+                        .and_then(|o| resolved_dict(doc, o))
+                        .and_then(|d| d.get(b"Flags").ok())
+                        .and_then(|o| o.as_i64().ok())
+                        .is_some_and(|flags| flags & 32 != 0 && flags & 4 == 0)
+                    && simple_encoding(doc, resource_name, dict)
+                        .is_ok_and(|e| e.glyph(32) == Some(32)),
             };
         }
 
@@ -528,16 +544,77 @@ fn metrics_for_font(doc: &Document, resource_name: &[u8], dict: &Dictionary) -> 
     })
 }
 
-fn page_font_metrics(
-    doc: &Document,
-    page_id: ObjectId,
-) -> lopdf::Result<HashMap<Vec<u8>, FontMetrics>> {
+// Extremos verticales del FontBBox (incluyen diacríticos), con fallback
+// conservador cuando la fuente no los declara. Los anchos nunca incluyen Tc/Tw.
+fn ink_metrics(doc: &Document, dict: &Dictionary) -> [f64; 4] {
+    let base = dict
+        .get(b"BaseFont")
+        .and_then(Object::as_name)
+        .unwrap_or_default();
+    if CoreFont::from_base_name(base).is_some() {
+        let overhang = if base.windows(7).any(|w| w == b"Oblique")
+            || base.windows(6).any(|w| w == b"Italic")
+        {
+            0.2
+        } else {
+            0.0
+        };
+        return [-overhang, -0.25, overhang, 1.05];
+    }
+    let dict = dict
+        .get(b"DescendantFonts")
+        .ok()
+        .and_then(|o| resolved_array(doc, o))
+        .and_then(|a| a.first())
+        .and_then(|o| resolved_dict(doc, o))
+        .unwrap_or(dict);
+    let descriptor = dict
+        .get(b"FontDescriptor")
+        .ok()
+        .and_then(|o| resolved_dict(doc, o));
+    if let Some(d) = descriptor {
+        if let (Some(ascent), Some(descent)) = (
+            d.get(b"Ascent").ok().and_then(number),
+            d.get(b"Descent").ok().and_then(number),
+        ) {
+            if ascent.is_finite() && descent.is_finite() {
+                return [
+                    -0.1,
+                    (descent.min(ascent) / 1000.).min(-0.2),
+                    0.1,
+                    (ascent.max(descent) / 1000.).max(0.75),
+                ];
+            }
+        }
+    }
+    if let Some(b) = descriptor
+        .and_then(|d| d.get(b"FontBBox").ok())
+        .and_then(|o| resolved_array(doc, o))
+        .filter(|a| a.len() == 4)
+    {
+        if let (Some(bottom), Some(top), Some(left), Some(right)) =
+            (number(&b[1]), number(&b[3]), number(&b[0]), number(&b[2]))
+        {
+            return [
+                left.min(0.) / 1000.,
+                (bottom.min(top) / 1000.).min(-0.2),
+                right.max(1000.) / 1000. - 1.,
+                (top.max(bottom) / 1000.).max(0.75),
+            ];
+        }
+    }
+    [-0.2, -0.5, 0.2, 1.5]
+}
+
+type PageFonts = HashMap<Vec<u8>, (FontMetrics, [f64; 4])>;
+
+fn page_font_metrics(doc: &Document, page_id: ObjectId) -> lopdf::Result<PageFonts> {
     let mut fonts: HashMap<_, _> = doc
         .get_page_fonts(page_id)?
         .into_iter()
         .map(|(name, dict)| {
             let metrics = metrics_for_font(doc, &name, dict);
-            (name, metrics)
+            (name, (metrics, ink_metrics(doc, dict)))
         })
         .collect();
 
@@ -560,7 +637,10 @@ fn page_font_metrics(
                             continue;
                         }
                         if let Some(dict) = resolved_dict(doc, object) {
-                            fonts.insert(name.clone(), metrics_for_font(doc, name, dict));
+                            fonts.insert(
+                                name.clone(),
+                                (metrics_for_font(doc, name, dict), ink_metrics(doc, dict)),
+                            );
                         }
                     }
                 }
@@ -636,7 +716,7 @@ fn show_string(
     op_index: usize,
     state: &mut TextState,
     ctm: &Matrix,
-    fonts: &HashMap<Vec<u8>, FontMetrics>,
+    fonts: &PageFonts,
     output: &mut PageText,
 ) {
     if !state.active {
@@ -656,7 +736,7 @@ fn show_string(
         unmeasured(state, UnsupportedReason::FontNotFound { font: Vec::new() });
         return;
     };
-    let Some(metrics) = fonts.get(&font_name) else {
+    let Some((metrics, ink)) = fonts.get(&font_name) else {
         unmeasured(state, UnsupportedReason::FontNotFound { font: font_name });
         return;
     };
@@ -711,6 +791,29 @@ fn show_string(
         // el glifo (con su Tc y su Tw) es n = −avance·1000/(Tfs·Th).
         let scale = state.params.font_size * state.params.horizontal_scale;
         let tj_adjustment = (scale.abs() > f64::EPSILON).then(|| -advance_text * 1000.0 / scale);
+        let size = state.params.font_size;
+        let horizontal = size * state.params.horizontal_scale;
+        let corners = [
+            (ink[0] * horizontal, ink[1] * size),
+            ((width / 1000. + ink[2]) * horizontal, ink[1] * size),
+            (ink[0] * horizontal, ink[3] * size),
+            ((width / 1000. + ink[2]) * horizontal, ink[3] * size),
+        ];
+        let mut ink_bounds = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for (x, y) in corners {
+            let (x, y) = transform_point(&combined, x, y + state.params.rise);
+            ink_bounds = [
+                ink_bounds[0].min(x),
+                ink_bounds[1].min(y),
+                ink_bounds[2].max(x),
+                ink_bounds[3].max(y),
+            ];
+        }
         output.glyphs.push(Glyph {
             op_index,
             operand_index,
@@ -719,6 +822,17 @@ fn show_string(
             code_len: code_len as u8,
             origin,
             advance: advance_text * baseline_scale,
+            ink_bounds,
+            has_ink: !match metrics {
+                FontMetrics::Core14 { encoding, .. } => {
+                    u8::try_from(code)
+                        .ok()
+                        .and_then(|code| encoding.glyph(code))
+                        == Some(32)
+                }
+                FontMetrics::Simple { space_is_blank, .. } => code == 32 && *space_is_blank,
+                _ => false,
+            },
             font_size_eff: state.params.font_size.abs() * vertical_scale,
             font_res_name: font_name.clone(),
             render_mode: state.params.render_mode,

@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 
 use crate::options::BudgetMeter;
 
+// Índices auxiliares también pueden ser la única referencia a un StructElem.
+pub(crate) const STRUCTURE_CHILD_KEYS: [&[u8]; 6] =
+    [b"K", b"ParentTree", b"IDTree", b"Kids", b"Nums", b"Names"];
+
 /// Superficie de la página donde el texto puede seguir existiendo aunque el
 /// content stream directo ya no lo emita. `page` es índice base 0.
 ///
@@ -52,7 +56,7 @@ pub enum ResidualRisk {
         /// Página inspeccionada.
         page: u32,
     },
-    /// `/ActualText` o `/Alt` en contenido marcado: el texto sigue en el
+    /// `/ActualText`, `/Alt`, `/E` o `/T` en estructura/contenido marcado: el texto sigue en el
     /// diccionario de propiedades aunque los glifos no se emitan.
     ActualText {
         /// Página inspeccionada.
@@ -178,7 +182,7 @@ fn parse_rect(obj: &Object) -> Option<[f64; 4]> {
     ])
 }
 
-/// Intersección estricta: bordes que se tocan y rectángulos de área cero no cuentan.
+/// Intersección de áreas; los /Rect degenerados se inspeccionan aparte.
 fn intersects(rect: [f64; 4], region: &crate::TextRegion) -> bool {
     let (rx1, ry1) = (region.x, region.y);
     let (rx2, ry2) = (region.x + region.width, region.y + region.height);
@@ -372,7 +376,7 @@ impl<'a> Inspector<'a> {
 
     /// `BDC` con propiedades inline o por nombre: `OptionalContent` si el tag
     /// es `/OC` o el diccionario es OCG/OCMD; `ActualText` si trae
-    /// `/ActualText` o `/Alt`. Un riesgo por tipo y por página, como máximo.
+    /// `/ActualText`, `/Alt` o `/E`. Un riesgo por tipo y por página, como máximo.
     pub(crate) fn inspect_marked_content(
         &mut self,
         content: &Content,
@@ -418,7 +422,7 @@ impl<'a> Inspector<'a> {
                 None => None,
             };
             if let Some(d) = props {
-                if d.has(b"ActualText") || d.has(b"Alt") {
+                if d.has(b"ActualText") || d.has(b"Alt") || d.has(b"E") {
                     actual = true;
                 }
                 if matches!(d.get(b"Type"), Ok(Object::Name(t)) if t == b"OCG" || t == b"OCMD") {
@@ -431,6 +435,291 @@ impl<'a> Inspector<'a> {
         }
         if actual {
             self.risks.push(ResidualRisk::ActualText { page });
+        }
+    }
+
+    /// Las copias globales no tienen una caja que permita excluir la selección.
+    pub(crate) fn redaction_document_risks(
+        &mut self,
+        page: u32,
+        max_bytes: usize,
+    ) -> Vec<&'static str> {
+        let mut risks = Vec::new();
+        if let Ok(info) = self.doc.trailer.get(b"Info") {
+            self.deref_dict(info, Some(page));
+            self.inspect_discarded(info, page, 0, &mut Vec::new());
+        }
+        let Ok(catalog) = self.doc.catalog() else {
+            self.gap(GapReason::MalformedObject, Some(page), "/Root");
+            return risks;
+        };
+        for (key, reason) in [
+            (b"Outlines".as_slice(), "document_outlines"),
+            (b"AF", "embedded_files"),
+        ] {
+            if catalog.has(key) {
+                risks.push(reason);
+            }
+        }
+        if let Ok(metadata) = catalog.get(b"Metadata") {
+            self.inspect_metadata(metadata, page, max_bytes);
+        }
+        if let Ok(names) = catalog.get(b"Names") {
+            if let Some(names) = self.deref_dict(names, Some(page)) {
+                if names.has(b"EmbeddedFiles") {
+                    risks.push("embedded_files");
+                }
+            }
+        }
+        if let Ok(form) = catalog.get(b"AcroForm") {
+            if let Some(form) = self.deref_dict(form, Some(page)) {
+                if form.has(b"XFA") {
+                    risks.push("form_value");
+                }
+                if let Ok(fields) = form.get(b"Fields") {
+                    if self.form_has_value(fields, page, 0, &mut Vec::new()) {
+                        risks.push("form_value");
+                    }
+                }
+            }
+        }
+        risks
+    }
+
+    fn form_has_value(
+        &mut self,
+        value: &'a Object,
+        page: u32,
+        depth: usize,
+        path: &mut Vec<ObjectId>,
+    ) -> bool {
+        if self.meter.check_depth(depth).is_err() {
+            self.gap(
+                GapReason::ReferenceDepth,
+                Some(page),
+                "/AcroForm/Fields/Kids",
+            );
+            return true;
+        }
+        if let Err(kind) = self.meter.touch_object() {
+            self.gap(GapReason::BudgetExhausted, Some(page), kind.as_str());
+            return true;
+        }
+        let id = value.as_reference().ok();
+        if id.is_some_and(|id| path.contains(&id)) {
+            self.gap(
+                GapReason::ReferenceCycle,
+                Some(page),
+                "/AcroForm/Fields/Kids",
+            );
+            return true;
+        }
+        if let Some(id) = id {
+            path.push(id);
+        }
+        let found = match self.deref(value, Some(page)) {
+            Some(Object::Array(items)) => items
+                .iter()
+                .any(|item| self.form_has_value(item, page, depth + 1, path)),
+            Some(Object::Dictionary(field)) => {
+                let mut found = false;
+                for key in [b"V".as_slice(), b"DV"] {
+                    if let Ok(value) = field.get(key) {
+                        found |= match self.deref(value, Some(page)) {
+                            Some(Object::Null) => false,
+                            Some(Object::String(bytes, _)) => !bytes.is_empty(),
+                            _ => true,
+                        };
+                    }
+                }
+                found
+                    || field
+                        .get(b"Kids")
+                        .ok()
+                        .is_some_and(|kids| self.form_has_value(kids, page, depth + 1, path))
+            }
+            _ => {
+                self.gap(
+                    GapReason::MalformedObject,
+                    Some(page),
+                    "/AcroForm/Fields/Kids",
+                );
+                true
+            }
+        };
+        if id.is_some() {
+            path.pop();
+        }
+        found
+    }
+
+    /// Se puede quitar la metadata, pero una referencia ilegible o cíclica no
+    /// permite certificar el saneamiento. No se siguen páginas ni padres del árbol.
+    pub(crate) fn inspect_redaction_page_data(
+        &mut self,
+        dict: &'a Dictionary,
+        page: u32,
+        max_bytes: usize,
+    ) {
+        for key in [b"PieceInfo".as_slice(), b"Thumb"] {
+            if let Ok(value) = dict.get(key) {
+                match (key, self.deref(value, Some(page))) {
+                    (b"PieceInfo", Some(Object::Dictionary(_)))
+                    | (b"Thumb", Some(Object::Stream(_))) => {}
+                    _ => self.gap(GapReason::MalformedObject, Some(page), lossy(key)),
+                }
+                self.inspect_discarded(value, page, 0, &mut Vec::new());
+            }
+        }
+        if let Ok(value) = dict.get(b"Metadata") {
+            self.inspect_metadata(value, page, max_bytes);
+        }
+    }
+
+    fn inspect_metadata(&mut self, value: &'a Object, page: u32, max_bytes: usize) {
+        if !matches!(self.deref(value, Some(page)), Some(Object::Stream(_))) {
+            self.gap(GapReason::MalformedObject, Some(page), "/Metadata");
+            return;
+        }
+        self.inspect_discarded(value, page, 0, &mut Vec::new());
+        let Some(id) = value.as_reference().ok() else {
+            self.gap(
+                GapReason::MalformedObject,
+                Some(page),
+                "direct /Metadata stream",
+            );
+            return;
+        };
+        let cap = max_bytes.min(self.meter.remaining_bytes());
+        match crate::stream_read::read_stream_bounded(self.doc, id, cap, self.meter) {
+            Ok(bytes) => {
+                if let Err(kind) = self.meter.charge_bytes(bytes.len()) {
+                    self.gap(GapReason::BudgetExhausted, Some(page), kind.as_str());
+                }
+            }
+            Err(_) => self.gap(GapReason::CorruptStream, Some(page), "/Metadata"),
+        }
+    }
+
+    fn inspect_discarded(
+        &mut self,
+        value: &'a Object,
+        page: u32,
+        depth: usize,
+        path: &mut Vec<ObjectId>,
+    ) {
+        if self.meter.check_depth(depth).is_err() {
+            self.gap(GapReason::ReferenceDepth, Some(page), "redaction metadata");
+            return;
+        }
+        if let Err(kind) = self.meter.touch_object() {
+            self.gap(GapReason::BudgetExhausted, Some(page), kind.as_str());
+            return;
+        }
+        let id = value.as_reference().ok();
+        if id.is_some_and(|id| path.contains(&id)) {
+            self.gap(GapReason::ReferenceCycle, Some(page), "redaction metadata");
+            return;
+        }
+        if let Some(id) = id {
+            path.push(id);
+        }
+        match self.deref(value, Some(page)) {
+            Some(Object::Array(items)) => {
+                for item in items {
+                    self.inspect_discarded(item, page, depth + 1, path);
+                }
+            }
+            Some(Object::Dictionary(dict)) => {
+                for (_, value) in dict {
+                    self.inspect_discarded(value, page, depth + 1, path);
+                }
+            }
+            Some(Object::Stream(stream)) => {
+                for (_, value) in &stream.dict {
+                    self.inspect_discarded(value, page, depth + 1, path);
+                }
+            }
+            _ => {}
+        }
+        if id.is_some() {
+            path.pop();
+        }
+    }
+
+    /// Recorre hijos e índices; P y Pg no son enlaces descendentes.
+    /// Valida todo el árbol antes de eliminar textos de las páginas aceptadas.
+    pub(crate) fn inspect_structure(&mut self, page: u32) {
+        let root = self
+            .doc
+            .catalog()
+            .ok()
+            .and_then(|d| d.get(b"StructTreeRoot").ok());
+        if let Some(root) = root {
+            self.structure_node(root, page, 0, &mut Vec::new(), false);
+        }
+    }
+
+    fn structure_node(
+        &mut self,
+        value: &'a Object,
+        page: u32,
+        depth: usize,
+        path: &mut Vec<ObjectId>,
+        index_strings: bool,
+    ) {
+        if self.meter.check_depth(depth).is_err() {
+            self.gap(GapReason::ReferenceDepth, Some(page), "/StructTreeRoot/K");
+            return;
+        }
+        if let Err(kind) = self.meter.touch_object() {
+            self.gap(GapReason::BudgetExhausted, Some(page), kind.as_str());
+            return;
+        }
+        let reference = value.as_reference().ok();
+        if reference.is_some_and(|id| path.contains(&id)) {
+            self.gap(GapReason::ReferenceCycle, Some(page), "/StructTreeRoot/K");
+            return;
+        }
+        if let Some(id) = reference {
+            path.push(id);
+        }
+        match self.deref(value, Some(page)) {
+            Some(Object::Array(items)) => {
+                for item in items {
+                    self.structure_node(item, page, depth + 1, path, index_strings);
+                }
+            }
+            Some(Object::Dictionary(dict)) => {
+                if let Ok(value) = dict.get(b"Pg") {
+                    if !matches!(value, Object::Reference(_))
+                        || !self.deref_dict(value, Some(page)).is_some_and(|d| {
+                            d.get(b"Type").and_then(Object::as_name).ok() == Some(b"Page")
+                        })
+                    {
+                        self.gap(GapReason::MalformedObject, Some(page), "/StructElem/Pg");
+                    }
+                }
+                for key in [b"ActualText".as_slice(), b"Alt", b"E", b"T"] {
+                    if let Ok(value) = dict.get(key) {
+                        if !matches!(self.deref(value, Some(page)), Some(Object::String(..))) {
+                            self.gap(GapReason::MalformedObject, Some(page), "structure text");
+                        }
+                    }
+                }
+                for key in STRUCTURE_CHILD_KEYS {
+                    if let Ok(kids) = dict.get(key) {
+                        self.structure_node(kids, page, depth + 1, path, key == b"Names");
+                    }
+                }
+            }
+            Some(Object::Integer(_)) => {}
+            Some(Object::String(..)) if index_strings => {}
+            Some(_) => self.gap(GapReason::MalformedObject, Some(page), "/StructTreeRoot/K"),
+            None => {}
+        }
+        if reference.is_some() {
+            path.pop();
         }
     }
 
@@ -479,7 +768,14 @@ impl<'a> Inspector<'a> {
                 .and_then(parse_rect);
             match rect {
                 Some(rect) => {
-                    if regions.iter().any(|g| intersects(rect, g)) {
+                    if regions.iter().any(|g| {
+                        intersects(rect, g)
+                            || ((rect[0] == rect[2] || rect[1] == rect[3])
+                                && rect[0] <= g.x + g.width
+                                && rect[2] >= g.x
+                                && rect[1] <= g.y + g.height
+                                && rect[3] >= g.y)
+                    }) {
                         self.risks.push(ResidualRisk::Annotation { page, subtype });
                     }
                 }

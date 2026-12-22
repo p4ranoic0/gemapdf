@@ -7,10 +7,11 @@ use crate::images::{geometry::Affine, parser, Failure};
 use crate::inspect::{Inspector, ResidualRisk};
 use crate::options::BudgetMeter;
 use crate::stream_read::{read_page_content_bounded, StreamReadError};
-use crate::text_removal::{is_referenced, remove_text_glyphs_inner};
+use crate::text_removal::{hide_removed_widths, is_referenced, remove_text_glyphs_inner};
 use crate::{EditError, EditOptions, LimitKind, RemovalStatus, TextRegion};
 
 mod graphics;
+mod sanitize;
 use graphics::ColorSpace;
 
 /// Resultado de la censura de las páginas solicitadas.
@@ -48,7 +49,24 @@ pub enum PageRedactionStatus {
 
 /// Censura texto únicamente donde se puede demostrar que no hay otra pintura.
 ///
-/// Usa los límites predeterminados. No inspecciona metadata ni XMP.
+/// Usa los límites predeterminados. Si se censura al menos una página, elimina
+/// Info del trailer, Metadata del catálogo, Metadata/PieceInfo/Thumb de las páginas
+/// censuradas y ActualText/Alt/E/T de los StructElem asociados o ambiguos,
+/// conservando el árbol. Elimina también los objetos que queden huérfanos.
+/// BDC con texto alternativo, adjuntos/AF, marcadores, valores de formulario/XFA
+/// y datos ilegibles o cíclicos exigen NeedsRaster. Si ninguna página se acepta,
+/// devuelve los bytes originales sin sanear.
+///
+/// La tinta usa el ancho sin Tc/Tw y ascenso/descenso de la fuente (o una
+/// envolvente conservadora), transformados a la orientación real. No se añade
+/// margen espacial: un contacto exacto basta para NeedsRaster. La tolerancia
+/// de 0,01 pt al verificar avances nunca autoriza tinta dentro de la región.
+///
+/// Los avances borrados consecutivos se fusionan (también entre Tj/TJ adyacentes).
+/// El ancho total hasta el siguiente glifo conservado sigue siendo observable,
+/// al igual que las posiciones y métricas de los glifos conservados. Si un cambio
+/// de estado impide fusionar avances, se exige NeedsRaster. No se promete ocultar
+/// la longitud del texto a partir de la composición de la página.
 pub fn redact_text_regions(
     input: &[u8],
     regions: &[TextRegion],
@@ -59,7 +77,8 @@ pub fn redact_text_regions(
 /// Como [`redact_text_regions`], con límites de trabajo explícitos.
 ///
 /// Cada página es atómica: ante cualquier riesgo o inspección incompleta se
-/// conservan sus streams y recursos originales. Páginas sin regiones no cambian.
+/// conservan sus streams y recursos originales. El saneamiento global se aplica
+/// sólo si alguna página se censura; no cambia la pintura de las demás páginas.
 pub fn redact_text_regions_with(
     input: &[u8],
     regions: &[TextRegion],
@@ -144,17 +163,76 @@ pub fn redact_text_regions_with(
                     &mut meter,
                 )
                 .map_err(read_error)?;
-                let mut wrapped = b"q\n".to_vec();
-                wrapped.extend(bytes);
-                // El path no pertenece al estado gráfico; n lo descarta antes de cubrir.
-                wrapped.extend_from_slice(b"\nQ\nn\n");
-                for r in regions.iter().filter(|r| r.page == page) {
-                    wrapped.extend_from_slice(
-                        format!("q 0 g {} {} {} {} re f Q\n", r.x, r.y, r.width, r.height)
-                            .as_bytes(),
-                    );
+                let content =
+                    Content::decode(&bytes).map_err(|e| EditError::Parse(e.to_string()))?;
+                let surviving = crate::text_geometry::interpret_content(
+                    &candidate,
+                    candidate_ids[&(page + 1)],
+                    &content,
+                )
+                .map_err(|e| EditError::Parse(e.to_string()))?;
+                let selected: Vec<_> = regions.iter().filter(|r| r.page == page).collect();
+                if !surviving.unsupported.is_empty()
+                    || surviving.glyphs.iter().any(|g| {
+                        g.has_ink
+                            && (g.ink_bounds.iter().any(|n| !n.is_finite())
+                                || touches(g.ink_bounds, &selected, 0.))
+                    })
+                {
+                    reasons.push("surviving_text_in_region".into());
+                } else {
+                    let hidden = hide_removed_widths(content)
+                        .ok_or_else(|| EditError::Parse("invalid text operands".into()))?;
+                    let checked = crate::text_geometry::interpret_content(
+                        &candidate,
+                        candidate_ids[&(page + 1)],
+                        &hidden,
+                    )
+                    .map_err(|e| EditError::Parse(e.to_string()))?;
+                    if hidden.operations.iter().any(|op| {
+                        op.operator == "TJ"
+                            && op
+                                .operands
+                                .first()
+                                .and_then(|o| o.as_array().ok())
+                                .and_then(|a| a.last())
+                                .and_then(graphics::number)
+                                .is_some()
+                    }) || checked.unsupported != surviving.unsupported
+                        || checked.glyphs.iter().any(|g| {
+                            g.has_ink
+                                && (g.ink_bounds.iter().any(|n| !n.is_finite())
+                                    || touches(g.ink_bounds, &selected, 0.))
+                        })
+                        || surviving.glyphs.len() != checked.glyphs.len()
+                        || surviving
+                            .glyphs
+                            .iter()
+                            .zip(&checked.glyphs)
+                            .any(|(old, new)| {
+                                old.code != new.code
+                                    || (old.origin.0 - new.origin.0).abs() > 0.01
+                                    || (old.origin.1 - new.origin.1).abs() > 0.01
+                            })
+                    {
+                        reasons.push("width_rewrite_verification".into());
+                    } else {
+                        let bytes = hidden
+                            .encode()
+                            .map_err(|e| EditError::Parse(e.to_string()))?;
+                        let mut wrapped = b"q\n".to_vec();
+                        wrapped.extend(bytes);
+                        // El path no pertenece al estado gráfico; n lo descarta antes de cubrir.
+                        wrapped.extend_from_slice(b"\nQ\nn\n");
+                        for r in regions.iter().filter(|r| r.page == page) {
+                            wrapped.extend_from_slice(
+                                format!("q 0 g {} {} {} {} re f Q\n", r.x, r.y, r.width, r.height)
+                                    .as_bytes(),
+                            );
+                        }
+                        updates.push((page_id, old, wrapped));
+                    }
                 }
-                updates.push((page_id, old, wrapped));
             }
         } else {
             reasons.push("text_not_removed".into());
@@ -177,6 +255,8 @@ pub fn redact_text_regions_with(
             pages,
         });
     }
+    let sanitized_pages = updates.iter().map(|(id, _, _)| *id).collect();
+    sanitize::document(&mut original, &sanitized_pages, &mut meter)?;
     for (page_id, old, bytes) in updates {
         let stream = original.add_object(Stream::new(dictionary! {}, bytes));
         original
@@ -190,6 +270,7 @@ pub fn redact_text_regions_with(
         }
     }
     let mut output = Vec::new();
+    original.prune_objects();
     original
         .save_to(&mut output)
         .map_err(|e| EditError::Io(e.to_string()))?;
@@ -236,6 +317,11 @@ fn inspect_page(
         reasons.push("inspection_incomplete".into());
         return Ok(());
     }
+    for key in [b"AF".as_slice()] {
+        if page_dict.has(key) {
+            reasons.push(format!("residual_risk:{}", String::from_utf8_lossy(key)));
+        }
+    }
     let raw = match read_page_content_bounded(doc, id, opts, meter) {
         Ok(raw) => raw,
         Err(StreamReadError::Budget(kind)) => return Err(EditError::LimitExceeded(kind)),
@@ -254,6 +340,11 @@ fn inspect_page(
     };
     let selected: Vec<_> = regions.iter().filter(|r| r.page == page).collect();
     let mut inspector = Inspector::new(doc, meter);
+    for risk in inspector.redaction_document_risks(page, opts.max_decompressed_bytes) {
+        reasons.push(format!("residual_risk:{risk}"));
+    }
+    inspector.inspect_redaction_page_data(page_dict, page, opts.max_decompressed_bytes);
+    inspector.inspect_structure(page);
     let inherited = inspector.resources(id, page);
     // /Resources se hereda como diccionario entero, no recurso por recurso.
     let resources = &inherited[..inherited.len().min(1)];
@@ -321,6 +412,21 @@ fn inspect_page(
                     reasons.push("inspection_incomplete".into());
                 }
                 for op in &content.operations {
+                    if (op.operator == "Tf"
+                        && op
+                            .operands
+                            .get(1)
+                            .and_then(graphics::number)
+                            .is_some_and(|n| n <= 0.))
+                        || (op.operator == "Tz"
+                            && op
+                                .operands
+                                .first()
+                                .and_then(graphics::number)
+                                .is_some_and(|n| n <= 0.))
+                    {
+                        reasons.push("unsupported_text_scale".into());
+                    }
                     if op.operator == "Tf" {
                         if let Some(name) = op.operands.first().and_then(|v| v.as_name().ok()) {
                             if let Some(Object::Dictionary(font)) =
@@ -414,6 +520,11 @@ fn inspect_paths<'a>(
                 || (matches!(state.text_mode, 1 | 2 | 5 | 6) && !state.stroke.text_safe()))
         {
             reasons.push("text_color_space".into());
+        }
+        if matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"")
+            && matches!(state.text_mode, 1 | 2 | 5 | 6)
+        {
+            reasons.push("stroked_text".into());
         }
         match op.operator.as_str() {
             "q" if v.is_empty() && !in_text => stack.push(state),

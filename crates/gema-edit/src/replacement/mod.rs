@@ -342,6 +342,7 @@ pub fn replace_text_glyphs(
 
     let output = if modified {
         let mut output = Vec::new();
+        doc.prune_objects();
         doc.save_to(&mut output)
             .map_err(|e| EditError::Io(e.to_string()))?;
         output
