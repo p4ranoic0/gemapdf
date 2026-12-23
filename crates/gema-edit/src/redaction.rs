@@ -98,7 +98,7 @@ pub fn redact_text_regions_with(
     }
     let mut meter = BudgetMeter::new(&opts.budget);
     let removal = remove_text_glyphs_inner(input, regions, opts, &mut meter)?;
-    let mut original = Document::load_mem(input).map_err(|e| EditError::Parse(e.to_string()))?;
+    let mut original = crate::decrypt::load(input)?;
     let candidate =
         Document::load_mem(&removal.output).map_err(|e| EditError::Parse(e.to_string()))?;
     let page_ids = original.get_pages();

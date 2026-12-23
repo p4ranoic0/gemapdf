@@ -29,6 +29,13 @@ pub enum EditError {
     /// El documento está cifrado; las operaciones de páginas no lo tocan.
     #[error("the document is encrypted")]
     Encrypted,
+    /// La contraseña no abre el documento; sólo la produce [`crate::decrypt`].
+    #[error("wrong password")]
+    WrongPassword,
+    /// La contraseña es correcta, pero no se puede usar para descifrar; sólo la
+    /// produce [`crate::decrypt`].
+    #[error("unsupported password")]
+    UnsupportedPassword,
 }
 
 /// Qué límite se superó.

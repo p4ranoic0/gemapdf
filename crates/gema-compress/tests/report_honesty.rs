@@ -71,6 +71,44 @@ fn removing_owner_password_protection_is_reported() {
 }
 
 #[test]
+fn direct_palettes_survive_owner_password_protection() {
+    let palette = vec![1, 2, 3, 250, 251, 252];
+    let mut doc = document(2000);
+    let id = Object::String(vec![7; 16], StringFormat::Hexadecimal);
+    doc.trailer.set("ID", vec![id.clone(), id]);
+    let state = EncryptionState::try_from(EncryptionVersion::V2 {
+        document: &doc,
+        owner_password: "propietario",
+        user_password: "",
+        key_length: 128,
+        permissions: Permissions::empty(),
+    })
+    .unwrap();
+    // lopdf no cifra los diccionarios de los streams; un PDF conforme sí.
+    let stream_id = *doc
+        .objects
+        .iter()
+        .find(|(_, o)| o.as_stream().is_ok())
+        .unwrap()
+        .0;
+    let mut value = Object::String(palette.clone(), StringFormat::Hexadecimal);
+    lopdf::encryption::encrypt_object(&state, stream_id, &mut value).unwrap();
+    let stream = doc.get_object_mut(stream_id).unwrap();
+    stream.as_stream_mut().unwrap().dict.set("Paleta", value);
+    doc.encrypt(&state).unwrap();
+
+    let result = compress(&bytes(doc), &CompressOptions::default()).unwrap();
+    let output = Document::load_mem(&result.output).unwrap();
+    let kept = output
+        .objects
+        .values()
+        .filter_map(|o| o.as_stream().ok()?.dict.get(b"Paleta").ok())
+        .next()
+        .unwrap();
+    assert_eq!(kept.as_str().unwrap(), palette);
+}
+
+#[test]
 fn metadata_is_kept_when_asked() {
     let input = bytes(document(2000));
     let opts = CompressOptions {

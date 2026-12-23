@@ -289,7 +289,7 @@ pub fn replace_text_glyphs(
         return Err(EditError::LimitExceeded(LimitKind::Regions));
     }
 
-    let mut doc = Document::load_mem(input).map_err(|e| EditError::Parse(e.to_string()))?;
+    let mut doc = crate::decrypt::load(input)?;
     let mut reports: Vec<_> = replacements.iter().map(ReplacementReport::new).collect();
     let mut risks = Vec::new();
     let mut gaps = Vec::new();

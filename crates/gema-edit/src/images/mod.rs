@@ -46,7 +46,7 @@ fn load(input: &[u8], opts: &EditOptions) -> Result<Document, EditError> {
     if input.len() > opts.max_input_bytes {
         return Err(EditError::LimitExceeded(LimitKind::InputBytes));
     }
-    Document::load_mem(input).map_err(|e| EditError::Parse(e.to_string()))
+    crate::decrypt::load(input)
 }
 
 struct ImageInvocation {

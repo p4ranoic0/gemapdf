@@ -27,6 +27,9 @@ pub use error::{EditError, LimitKind};
 pub mod options;
 pub use options::{EditOptions, ObjectBudget};
 
+mod decrypt;
+pub use decrypt::decrypt;
+
 mod images;
 pub use images::{
     edit_images, list_images, ImageDocumentReport, ImageEdit, ImageEditReport, ImageEditResult,

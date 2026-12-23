@@ -304,3 +304,11 @@ fn redact_text_regions_speaks_plain_js() {
     assert!(js_sys::Array::from(&reasons).includes(&"path_in_region".into(), 0));
     assert!(gema_wasm::redact_text_regions(&input, JsValue::from_str("inválido")).is_err());
 }
+
+#[cfg(feature = "edit")]
+#[wasm_bindgen_test]
+fn decrypt_returns_plain_documents_untouched_and_rejects_garbage() {
+    let input = two_pages();
+    assert_eq!(gema_wasm::decrypt(&input, "x").ok().unwrap(), input);
+    assert!(gema_wasm::decrypt(b"no es un pdf", "x").is_err());
+}

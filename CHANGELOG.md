@@ -3,6 +3,21 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.14.10 — 2026-12-23
+
+### Added
+
+- `gema_edit::decrypt` (and `decrypt` in `gema-wasm`) opens a password-protected
+  PDF with its password and returns it without encryption: RC4, AES-128 and
+  AES-256. `EditError::WrongPassword` tells a wrong password apart, and
+  `EditError::UnsupportedPassword` one that is right but cannot be used: with RC4
+  and AES-128, the owner password or a password with non-ASCII letters.
+
+### Fixed
+
+- Images with an inline `/Indexed` palette kept it encrypted, and so came out
+  with wrong colors, in PDFs that open without a password but restrict editing.
+
 ## 0.14.9 — 2026-12-23
 
 ### Fixed

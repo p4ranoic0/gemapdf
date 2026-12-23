@@ -243,7 +243,7 @@ pub(crate) fn remove_text_glyphs_inner(
         ));
     }
 
-    let mut doc = Document::load_mem(input).map_err(|e| EditError::Parse(e.to_string()))?;
+    let mut doc = crate::decrypt::load(input)?;
     if doc.is_encrypted() {
         for report in &mut reports {
             report.status = RemovalStatus::SkippedEncrypted;

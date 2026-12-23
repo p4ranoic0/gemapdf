@@ -292,6 +292,18 @@ pub fn arrange_pages(input: &[u8], plan: JsValue) -> Result<JsValue, JsError> {
     Ok(out.into())
 }
 
+/// Quita el cifrado de un PDF abriéndolo con su contraseña (la de apertura;
+/// con AES-256, también la del propietario). Devuelve los bytes sin contraseña ni
+/// restricciones; un PDF sin cifrar vuelve igual. Lanza `wrong password` si la
+/// contraseña no abre y `unsupported password` si es correcta pero no se puede
+/// usar (RC4 y AES-128: la del propietario, o con letras no ASCII).
+#[cfg(feature = "edit")]
+#[wasm_bindgen]
+pub fn decrypt(input: &[u8], password: &str) -> Result<Vec<u8>, JsError> {
+    gema_edit::decrypt(input, password, &gema_edit::EditOptions::default())
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
 #[cfg(feature = "compress")]
 fn to_js_report(r: &Report, policy: Option<SignaturePolicy>) -> ReportJson {
     ReportJson::from_report(r, policy)

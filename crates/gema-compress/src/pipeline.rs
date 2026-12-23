@@ -78,6 +78,26 @@ pub fn compress_with_progress(
     compress_with_control(input, opts, on_phase, &NeverCancelled)
 }
 
+/// lopdf 0.43 abre solo los PDF con contraseña de permisos, pero deja cifrados
+/// los strings del diccionario de cada stream: una paleta `/Indexed` directa
+/// saldría con colores falsos. (Gemela de la de `gema-edit`.)
+fn decrypt_stream_dicts(doc: &mut Document) {
+    let Some(state) = doc.encryption_state.clone() else {
+        return;
+    };
+    for (&id, object) in &mut doc.objects {
+        let lopdf::Object::Stream(stream) = object else {
+            continue;
+        };
+        if stream.dict.has_type(b"XRef") {
+            continue;
+        }
+        for (_, value) in stream.dict.iter_mut() {
+            let _ = lopdf::encryption::decrypt_object(&state, id, value);
+        }
+    }
+}
+
 /// Igual que [`compress_with_progress`], con una señal cooperativa de
 /// cancelación consultada entre fases y entre lotes de imágenes.
 pub fn compress_with_control(
@@ -94,6 +114,7 @@ pub fn compress_with_control(
     if doc.is_encrypted() {
         return Err(GemaError::Encrypted);
     }
+    decrypt_stream_dicts(&mut doc);
     if let Some(limit) = opts.max_pages {
         // El reporte cuenta páginas con la misma expresión a propósito: ésta
         // es la comprobación temprana, antes del recorrido caro de geometría.
