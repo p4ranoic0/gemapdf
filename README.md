@@ -45,11 +45,11 @@ GemaPDF takes a different approach: implement the actual PDF image-compression
 pipeline (parse, decode, downsample, re-encode, rewrite) in pure Rust, with no
 GPL/AGPL code anywhere in the tree. The payoff:
 
-- **WASM bundle size:** 1.86 MB pre-gzip (1,945,859 bytes), 0.72 MB with
-  `gzip -9` (759,732 bytes), versus ~14 MB for
+- **WASM bundle size:** 1.87 MB pre-gzip (1,958,608 bytes), 0.73 MB with
+  `gzip -9` (765,165 bytes), versus ~14 MB for
   `ghostscript-wasm` (measured on the `wasm-pack build --target web` output of
-  `crates/gema-wasm` at 0.14.8 — `pkg/gema_wasm_bg.wasm`, the artifact published
-  as `wasm-v0.14.8`; MB here
+  `crates/gema-wasm` at 0.14.9 — `pkg/gema_wasm_bg.wasm`, the artifact published
+  as `wasm-v0.14.9`; MB here
   means MiB; there is no Ghostscript in the dependency graph to
   compare against, so the 14 MB figure is the published size of AGPL
   ghostscript-wasm builds).
@@ -176,7 +176,8 @@ cargo run -p gema-edit --example edit                         # arrange_pages de
 lossless scans), choose the signature policy
 (`SignaturePolicy::Flatten` — the default —, `Strict`, or the advanced
 `Ignore` policy), and toggle
-`downsample`/`recompress_streams`/`remove_metadata`. The opt-in
+`downsample`/`recompress_streams`/`remove_metadata` (`/PieceInfo` is removed
+even with `remove_metadata: false`). The opt-in
 `dedupe_images` flag collapses byte-identical image XObjects when their render
 semantics match; signature/seal images and transparency masks are excluded. The
 opt-in `subset_fonts` flag subsets embedded TrueType CID fonts, keeping glyph IDs.
@@ -284,7 +285,7 @@ wasm-pack build --target web --out-dir pkg-compress --out-name gema_wasm_compres
 wasm-pack build --target web --out-dir pkg-edit --out-name gema_wasm_edit -- --no-default-features --features edit
 ```
 
-Partial bundles (raw / `gzip -9`): compression **1,515,287 / 600,987 bytes**, editing **1,068,485 / 425,601 bytes**; import with `import init, { compress } from "gema-wasm/compress"` or `import init, { arrange_pages } from "gema-wasm/edit"` (npm package). The default `gema-wasm` import keeps the complete API; crate builds require at least one of the `compress` or `edit` features (both enabled by default).
+Partial bundles (raw / `gzip -9`): compression **1,525,726 / 605,985 bytes**, editing **1,070,790 / 426,564 bytes**; import with `import init, { compress } from "gema-wasm/compress"` or `import init, { arrange_pages } from "gema-wasm/edit"` (npm package). The default `gema-wasm` import keeps the complete API; crate builds require at least one of the `compress` or `edit` features (both enabled by default).
 
 **If you consume `gema-wasm` as a crate from crates.io and build for
 `wasm32-unknown-unknown`, you must set this rustflag yourself**, in your own
