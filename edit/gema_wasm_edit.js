@@ -28,6 +28,30 @@ export function arrange_pages(input, plan) {
 }
 
 /**
+ * Quita el cifrado de un PDF abriéndolo con su contraseña (la de apertura;
+ * con AES-256, también la del propietario). Devuelve los bytes sin contraseña ni
+ * restricciones; un PDF sin cifrar vuelve igual. Lanza `wrong password` si la
+ * contraseña no abre y `unsupported password` si es correcta pero no se puede
+ * usar (RC4 y AES-128: la del propietario, o con letras no ASCII).
+ * @param {Uint8Array} input
+ * @param {string} password
+ * @returns {Uint8Array}
+ */
+export function decrypt(input, password) {
+    const ptr0 = passArray8ToWasm0(input, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(password, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.decrypt(ptr0, len0, ptr1, len1);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v3;
+}
+
+/**
  * Mueve, redimensiona o borra imágenes existentes sin recomprimirlas.
  *
  * `edits`: array de `{ page, index, expected: rect, target: rect | null }`.

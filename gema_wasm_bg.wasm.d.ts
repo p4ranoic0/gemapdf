@@ -5,6 +5,7 @@ export const analyze: (a: number, b: number) => [number, number, number];
 export const arrange_pages: (a: number, b: number, c: any) => [number, number, number];
 export const compress: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const compress_with_report: (a: number, b: number, c: number, d: number, e: any, f: number) => [number, number, number];
+export const decrypt: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const edit_images: (a: number, b: number, c: any) => [number, number, number];
 export const list_images: (a: number, b: number) => [number, number, number];
 export const redact_text_regions: (a: number, b: number, c: any) => [number, number, number];

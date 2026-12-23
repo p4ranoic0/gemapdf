@@ -55,6 +55,15 @@ export function compress(input: Uint8Array, profile: string): Uint8Array;
 export function compress_with_report(input: Uint8Array, profile: string, options: any, on_phase?: Function | null): any;
 
 /**
+ * Quita el cifrado de un PDF abriéndolo con su contraseña (la de apertura;
+ * con AES-256, también la del propietario). Devuelve los bytes sin contraseña ni
+ * restricciones; un PDF sin cifrar vuelve igual. Lanza `wrong password` si la
+ * contraseña no abre y `unsupported password` si es correcta pero no se puede
+ * usar (RC4 y AES-128: la del propietario, o con letras no ASCII).
+ */
+export function decrypt(input: Uint8Array, password: string): Uint8Array;
+
+/**
  * Mueve, redimensiona o borra imágenes existentes sin recomprimirlas.
  *
  * `edits`: array de `{ page, index, expected: rect, target: rect | null }`.
@@ -126,6 +135,7 @@ export interface InitOutput {
     readonly arrange_pages: (a: number, b: number, c: any) => [number, number, number];
     readonly compress: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly compress_with_report: (a: number, b: number, c: number, d: number, e: any, f: number) => [number, number, number];
+    readonly decrypt: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly edit_images: (a: number, b: number, c: any) => [number, number, number];
     readonly list_images: (a: number, b: number) => [number, number, number];
     readonly redact_text_regions: (a: number, b: number, c: any) => [number, number, number];

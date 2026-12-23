@@ -45,11 +45,11 @@ GemaPDF takes a different approach: implement the actual PDF image-compression
 pipeline (parse, decode, downsample, re-encode, rewrite) in pure Rust, with no
 GPL/AGPL code anywhere in the tree. The payoff:
 
-- **WASM bundle size:** 1.87 MB pre-gzip (1,958,608 bytes), 0.73 MB with
-  `gzip -9` (765,165 bytes), versus ~14 MB for
+- **WASM bundle size:** 1.90 MB pre-gzip (1,987,356 bytes), 0.74 MB with
+  `gzip -9` (773,967 bytes), versus ~14 MB for
   `ghostscript-wasm` (measured on the `wasm-pack build --target web` output of
-  `crates/gema-wasm` at 0.14.9 — `pkg/gema_wasm_bg.wasm`, the artifact published
-  as `wasm-v0.14.9`; MB here
+  `crates/gema-wasm` at 0.14.10 — `pkg/gema_wasm_bg.wasm`, the artifact published
+  as `wasm-v0.14.10`; MB here
   means MiB; there is no Ghostscript in the dependency graph to
   compare against, so the 14 MB figure is the published size of AGPL
   ghostscript-wasm builds).
@@ -129,7 +129,7 @@ design rationale
 | [`gema-edit`](crates/gema-edit) | Removes glyphs, replaces text inside content streams, and reports residual risks and inspection gaps; it is not a redaction primitive. Selects, orders and rotates pages in place. | native + `wasm32-unknown-unknown` |
 | [`gema-jpx`](crates/gema-jpx) | JPEG 2000 decoder for the scanner profile (one tile, one layer, LRCP, 9/7, 8-bit gray or RGB), with reduced-resolution decoding. No dependencies, `no_std`. | `wasm32-unknown-unknown` + native |
 | [`gema-cli`](crates/gema-cli) | `gema` binary: `compress` and `analyze` a PDF, and `remove-text` from the command line. | native |
-| [`gema-wasm`](crates/gema-wasm) | `wasm-bindgen` bindings exposing `compress`, `analyze`, `compress_with_report`, `replace_text_glyphs`, and `arrange_pages` to JS. | `wasm32-unknown-unknown` |
+| [`gema-wasm`](crates/gema-wasm) | `wasm-bindgen` bindings exposing `compress`, `analyze`, `compress_with_report`, `replace_text_glyphs`, `arrange_pages`, and `decrypt` to JS. | `wasm32-unknown-unknown` |
 
 ## Usage
 
@@ -285,7 +285,7 @@ wasm-pack build --target web --out-dir pkg-compress --out-name gema_wasm_compres
 wasm-pack build --target web --out-dir pkg-edit --out-name gema_wasm_edit -- --no-default-features --features edit
 ```
 
-Partial bundles (raw / `gzip -9`): compression **1,525,726 / 605,985 bytes**, editing **1,070,790 / 426,564 bytes**; import with `import init, { compress } from "gema-wasm/compress"` or `import init, { arrange_pages } from "gema-wasm/edit"` (npm package). The default `gema-wasm` import keeps the complete API; crate builds require at least one of the `compress` or `edit` features (both enabled by default).
+Partial bundles (raw / `gzip -9`): compression **1,527,942 / 606,567 bytes**, editing **1,097,337 / 434,719 bytes**; import with `import init, { compress } from "gema-wasm/compress"` or `import init, { arrange_pages } from "gema-wasm/edit"` (npm package). The default `gema-wasm` import keeps the complete API; crate builds require at least one of the `compress` or `edit` features (both enabled by default).
 
 **If you consume `gema-wasm` as a crate from crates.io and build for
 `wasm32-unknown-unknown`, you must set this rustflag yourself**, in your own
@@ -355,6 +355,9 @@ conversion and residual reporting as the Rust API and CLI, and `subset_fonts`
 `replace_text_glyphs(input, replacements)` swaps text inside regions of a page's
 content stream and returns `{ output, report }`; like `remove_text_glyphs`, it
 is not a redaction primitive.
+
+`decrypt(input, password)` returns a password-protected PDF without its
+encryption. It throws `wrong password` when the password does not open the file.
 
 `arrange_pages(input, plan)` keeps, orders and rotates pages of one document:
 `plan` is an array of `{ source, rotate? }` (0-based page index; `"r0"`,

@@ -18,6 +18,15 @@
 export function arrange_pages(input: Uint8Array, plan: any): any;
 
 /**
+ * Quita el cifrado de un PDF abriéndolo con su contraseña (la de apertura;
+ * con AES-256, también la del propietario). Devuelve los bytes sin contraseña ni
+ * restricciones; un PDF sin cifrar vuelve igual. Lanza `wrong password` si la
+ * contraseña no abre y `unsupported password` si es correcta pero no se puede
+ * usar (RC4 y AES-128: la del propietario, o con letras no ASCII).
+ */
+export function decrypt(input: Uint8Array, password: string): Uint8Array;
+
+/**
  * Mueve, redimensiona o borra imágenes existentes sin recomprimirlas.
  *
  * `edits`: array de `{ page, index, expected: rect, target: rect | null }`.
@@ -86,6 +95,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly arrange_pages: (a: number, b: number, c: any) => [number, number, number];
+    readonly decrypt: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly edit_images: (a: number, b: number, c: any) => [number, number, number];
     readonly list_images: (a: number, b: number) => [number, number, number];
     readonly redact_text_regions: (a: number, b: number, c: any) => [number, number, number];
@@ -97,6 +107,7 @@ export interface InitOutput {
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __externref_table_dealloc: (a: number) => void;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
     readonly __wbindgen_start: () => void;
 }
 
