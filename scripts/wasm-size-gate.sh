@@ -123,10 +123,15 @@
 #             techos subidos por decisión de HG (2026-12-22): son correcciones de fuga de datos y de
 #             pérdida de firmas visibles. Medido en macOS desde un worktree.
 #
+#   0.14.9    compresión que no altera lo que se ve, informe honesto y presupuestos  1958608  +12749  765165 +5433
+#             compress: 1525726 (+10439) / 605985 gzip-9; edit: 1070790 (+2305) / 426564.
+#             techos subidos por decisión de HG (2026-12-23): 15 correcciones; sin cambio de tamaño
+#             en los PDF del corpus público. Medido en macOS desde un worktree.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1945859}"
+CEILING="${1:-1958608}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 for variant in full compress edit; do
@@ -138,13 +143,13 @@ for variant in full compress edit; do
       build_args=(--target web)
       ;;
     compress)
-      ceiling=1515287
+      ceiling=1525726
       out_dir=pkg-compress
       out_name=gema_wasm_compress
       build_args=(--target web -- --no-default-features --features compress)
       ;;
     edit)
-      ceiling=1068485
+      ceiling=1070790
       out_dir=pkg-edit
       out_name=gema_wasm_edit
       build_args=(--target web -- --no-default-features --features edit)
