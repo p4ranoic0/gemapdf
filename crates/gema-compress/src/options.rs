@@ -174,7 +174,10 @@ pub struct CompressOptions {
     pub downsample: bool,
     /// Recomprime los streams no-imagen del documento (`reflate_streams`).
     pub recompress_streams: bool,
-    /// Elimina metadata del documento (`/Info`, `/Metadata`) en la reescritura.
+    /// Reemplaza la metadata del documento (`/Info` y el `/Metadata` del
+    /// catálogo) por la marca de gemaPDF. Con `false` se conserva la original.
+    /// `/PieceInfo` (datos privados de la aplicación que creó el PDF) se quita
+    /// siempre.
     pub remove_metadata: bool,
     /// Deduplica XObjects de imagen byte-idénticos con semántica de render
     /// equivalente. Excluye firmas/sellos preservados y máscaras de

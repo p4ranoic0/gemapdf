@@ -139,7 +139,12 @@ pub(crate) fn decode(
                     limit,
                 };
             }
-            opts.limits.max_pixels = limit / WORKING_BYTES_PER_PIXEL;
+            // El límite de memoria es el de la salida reducida, ya comprobado; a
+            // la cabecera sólo se le exige no pasar del tamaño del diccionario.
+            opts.limits.max_pixels = opts
+                .limits
+                .max_pixels
+                .min(u64::from(width) * u64::from(height));
         }
         match gema_jpx::decode(&stream.content, &opts) {
             Ok(img) => {

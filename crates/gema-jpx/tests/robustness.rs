@@ -258,3 +258,57 @@ fn unaligned_spatial_progressions_are_unsupported() {
         ));
     }
 }
+
+/// Codestream sin datos comprimidos en el que cada bloque de 64×64 declara
+/// `passes` pasadas: el trabajo crece con el área, no con el archivo.
+fn empty_blocks(side: u32, passes: u32) -> Vec<u8> {
+    let mut out = vec![0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0];
+    for v in [side, side, 0, 0, side, side, 0, 0] {
+        out.extend(v.to_be_bytes());
+    }
+    out.extend([0, 1, 7, 1, 1]); // un componente de 8 bits
+    out.extend([0xff, 0x52, 0, 12, 0, 0, 0, 1, 0, 0, 4, 4, 0, 1]); // sin niveles, 5/3
+    out.extend([0xff, 0x5c, 0, 4, 1 << 5, 29 << 3]); // 29 planos de bits
+
+    let (mut bits, blocks) = (vec![1u8], side / 64);
+    let mut push = |value: u32, n: u32| bits.extend((0..n).rev().map(|i| (value >> i & 1) as u8));
+    for y in 0..blocks {
+        for x in 0..blocks {
+            // Nodos nuevos de cada árbol de etiquetas, todos con valor 0.
+            let nodes = 1 + (x | y | blocks).trailing_zeros();
+            push(u32::MAX, 2 * nodes);
+            push(0b1111_11111, 9);
+            push(passes - 37, 7);
+            push(0, 1 + 3 + passes.ilog2()); // Lblock igual, longitud 0
+        }
+    }
+    let mut body: Vec<u8> = Vec::new();
+    let mut bits = bits.into_iter().peekable();
+    while bits.peek().is_some() {
+        // Tras un FF se intercala un bit 0.
+        let n = if body.last() == Some(&0xff) { 7 } else { 8 };
+        body.push((0..n).fold(0, |byte, _| byte << 1 | bits.next().unwrap_or(0)));
+    }
+    if body.last() == Some(&0xff) {
+        body.push(0);
+    }
+    out.extend([0xff, 0x90, 0, 10, 0, 0]);
+    out.extend((body.len() as u32 + 14).to_be_bytes());
+    out.extend([0, 1, 0xff, 0x93]);
+    out.extend(body);
+    out.extend([0xff, 0xd9]);
+    out
+}
+
+#[test]
+fn declared_passes_without_data_do_not_buy_minutes_of_work() {
+    // Pequeño: el codestream es válido y se decodifica.
+    let small = decode(&empty_blocks(512, 85), &DecodeOptions::default()).unwrap();
+    assert_eq!((small.width, small.height), (512, 512));
+    let huge = empty_blocks(8192, 85);
+    assert!(huge.len() < 100_000);
+    assert_eq!(
+        decode(&huge, &DecodeOptions::default()).map(|image| image.width),
+        Err(JpxError::Limit("coding passes"))
+    );
+}

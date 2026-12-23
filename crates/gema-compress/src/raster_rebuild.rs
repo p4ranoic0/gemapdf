@@ -1069,6 +1069,11 @@ struct Run {
     start: usize,
     end: usize,
     count: usize,
+    /// Pinturas de un píxel de grosor (o tiras de imagen).
+    thin: usize,
+    color: Option<[u8; 3]>,
+    /// Hay tiras de imagen o más de un color.
+    varied: bool,
     bounds: [i32; 4],
     gray: bool,
     color_op: Option<(usize, usize)>,
@@ -1080,6 +1085,14 @@ struct Paint {
     bounds: [i32; 4],
     color: Option<Color>,
     strip: Option<Strip>,
+}
+impl Run {
+    /// Un escaneo despedazado pinta píxeles sueltos o rachas de un píxel de
+    /// ancho, en varios tonos. Un QR o un mapa de calor pinta módulos de
+    /// varias unidades o un solo color: queda vectorial.
+    fn is_scan(&self) -> bool {
+        self.count >= MIN_PAINTS && self.varied && self.thin * 2 >= self.count
+    }
 }
 impl Paint {
     fn gray(&self) -> bool {
@@ -1309,6 +1322,9 @@ fn detect(raw: &[u8], doc: &Document, resources: &Dictionary, limits: Limits) ->
                 start: p.start,
                 end: p.end,
                 count: 0,
+                thin: 0,
+                color: p.color.map(|c| c.rgb),
+                varied: false,
                 bounds: p.bounds,
                 gray: true,
                 color_op: None,
@@ -1316,6 +1332,9 @@ fn detect(raw: &[u8], doc: &Document, resources: &Dictionary, limits: Limits) ->
             });
             r.end = p.end;
             r.count += 1;
+            let (w, h) = (p.bounds[2] - p.bounds[0], p.bounds[3] - p.bounds[1]);
+            r.thin += usize::from(p.strip.is_some() || w == 1 || h == 1);
+            r.varied |= p.strip.is_some() || p.color.map(|c| c.rgb) != r.color;
             r.gray &= p.gray();
             r.bounds = [
                 r.bounds[0].min(p.bounds[0]),
@@ -1344,7 +1363,7 @@ fn detect(raw: &[u8], doc: &Document, resources: &Dictionary, limits: Limits) ->
                 }
                 Boundary::Split => {
                     if let Some(r) = current.borrow_mut().take() {
-                        if r.count >= MIN_PAINTS {
+                        if r.is_scan() {
                             runs.push(r);
                         }
                     }
@@ -1577,6 +1596,44 @@ fn multiply(a: Matrix, b: Matrix) -> Matrix {
         a[4] * b[1] + a[5] * b[3] + b[5],
     ]
 }
+/// Suma al mapa los usos dentro de forms de las imágenes que la página también
+/// pinta: `document_geometry` no entra en forms y tomaría sólo el uso de fuera.
+/// Si el recorrido falla no se sabe cuál es el uso grande, así que la imagen
+/// queda sin DPI y no se reduce.
+pub(crate) fn include_form_uses(
+    doc: &Document,
+    dpi: &mut HashMap<ObjectId, f32>,
+    max_stream_bytes: Option<u64>,
+) {
+    let mut shared = HashSet::new();
+    for object in doc.objects.values() {
+        let Object::Stream(form) = object else {
+            continue;
+        };
+        if form.dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Form") {
+            continue;
+        }
+        let names = own_resources(doc, &form.dict).and_then(|r| resource_dict(doc, &r, b"XObject"));
+        for (_, object) in names.iter().flatten() {
+            if let Ok(id) = object.as_reference() {
+                if dpi.contains_key(&id) {
+                    shared.insert(id);
+                }
+            }
+        }
+    }
+    let uses = rebuilt_dpi(doc, &shared, max_stream_bytes.unwrap_or(MAX_RAW));
+    for id in shared {
+        match uses.get(&id) {
+            Some(&found) => {
+                dpi.entry(id).and_modify(|d| *d = d.min(found));
+            }
+            None => {
+                dpi.remove(&id);
+            }
+        }
+    }
+}
 fn rebuilt_dpi(doc: &Document, images: &HashSet<ObjectId>, cap: u64) -> HashMap<ObjectId, f32> {
     let mut out = HashMap::new();
     if images.is_empty() {
@@ -1685,7 +1742,7 @@ impl DpiState<'_> {
                             if dpi.is_finite() && dpi > 0. {
                                 self.out
                                     .entry(id)
-                                    .and_modify(|d| *d = d.max(dpi))
+                                    .and_modify(|d| *d = d.min(dpi))
                                     .or_insert(dpi);
                             }
                         } else if s.dict.get(b"Subtype").and_then(Object::as_name).ok()

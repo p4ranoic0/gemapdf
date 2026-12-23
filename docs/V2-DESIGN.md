@@ -36,7 +36,7 @@ Algoritmo (mini-intérprete del content stream por página):
 - mantener pila de CTM con `q`/`Q`/`cm`;
 - en cada `Do` de un XObject imagen, derivar `w_pt=hypot(a,b)`, `h_pt=hypot(c,d)`, `dpi=px/(pt/72)`;
 - mapear el nombre de recurso (`/Im0`) → ObjectId vía `/Resources /XObject` de la página;
-- por imagen guardar el **DPI máximo** entre todos sus usos;
+- por imagen guardar el **DPI mínimo** entre todos sus usos (el uso más grande en página manda);
 - en `process_image`, usar el tamaño de display real en vez de px@72dpi → downsample si `dpi > objetivo`.
 
 Impacto: cuadrático y aplica también a los JPEG ya decodificables que hoy quedan *Kept*.

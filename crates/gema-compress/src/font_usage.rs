@@ -193,11 +193,17 @@ fn candidate(doc: &Document, font_id: ObjectId, font: &Dictionary) -> Option<Fon
     Some(result)
 }
 
+/// ExtGState sin `/Font`: se anota para que tape al heredado del mismo nombre.
+/// El objeto 0 nunca es una fuente.
+const NO_FONT: ObjectId = (0, 0);
+
 #[derive(Default, Clone)]
 struct Resources {
     fonts: BTreeMap<Vec<u8>, ObjectId>,
     xobjects: BTreeMap<Vec<u8>, ObjectId>,
     patterns: BTreeMap<Vec<u8>, ObjectId>,
+    /// Fuente que elige cada ExtGState (`/Font [ref tamaño]`), o `NO_FONT`.
+    gs_fonts: BTreeMap<Vec<u8>, ObjectId>,
 }
 
 fn extend_resources(doc: &Document, object: &Object, resources: &mut Resources) -> bool {
@@ -221,6 +227,27 @@ fn extend_resources(doc: &Document, object: &Object, resources: &mut Resources) 
             }
         }
     }
+    if let Ok(section) = dict.get(b"ExtGState") {
+        let Some(entries) = resolved_dict(doc, section) else {
+            return false;
+        };
+        for (name, value) in entries {
+            let font = resolved_dict(doc, value).and_then(|gs| gs.get(b"Font").ok());
+            let id = match font {
+                None => NO_FONT,
+                Some(font) => {
+                    let Some(Ok(id)) = resolved(doc, font)
+                        .and_then(|o| o.as_array().ok()?.first())
+                        .map(Object::as_reference)
+                    else {
+                        return false;
+                    };
+                    id
+                }
+            };
+            resources.gs_fonts.insert(name.clone(), id);
+        }
+    }
     true
 }
 
@@ -242,7 +269,7 @@ impl Collector<'_> {
     }
 
     fn abstain_resources(&mut self, resources: &Resources, reason: AbstainReason) {
-        for &id in resources.fonts.values() {
+        for &id in resources.fonts.values().chain(resources.gs_fonts.values()) {
             self.abstain(id, reason);
         }
     }
@@ -385,6 +412,16 @@ impl Collector<'_> {
                         .and_then(|o| o.as_name().ok())
                         .and_then(|name| resources.fonts.get(name))
                         .copied();
+                }
+                "gs" => {
+                    font = op
+                        .operands
+                        .first()
+                        .and_then(|o| o.as_name().ok())
+                        .and_then(|name| resources.gs_fonts.get(name))
+                        .copied()
+                        .filter(|&selected| selected != NO_FONT)
+                        .or(font);
                 }
                 "Tj" | "'" | "\"" => {
                     if let Some(value) = op.operands.last() {

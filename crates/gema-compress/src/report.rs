@@ -53,7 +53,8 @@ pub enum ImageSkipReason {
     IndexedSubByte,
     /// `/BitsPerComponent` distinto de los soportados.
     UnsupportedBitDepth,
-    /// Colorspace que `interpret_color_space` no sabe convertir.
+    /// Colorspace, `/Decode` o máscara por clave de color que la recompresión
+    /// no puede conservar sin cambiar los colores.
     UnsupportedColorSpace,
     /// El stream falló al decodificarse pese a tener un filtro soportado.
     DecodeFailed,
@@ -155,6 +156,12 @@ pub enum Warning {
         /// Motivos estables, ordenados y sin duplicados.
         residual_reasons: Vec<(&'static str, usize)>,
     },
+    /// La entrada venía cifrada (contraseña de usuario vacía) y la salida no lo
+    /// está: se pierden sus restricciones de impresión, copia, etc.
+    EncryptionRemoved,
+    /// Comprimir no reducía el tamaño: la salida es el documento original,
+    /// byte a byte.
+    OriginalKept,
     /// Aviso sin estructura propia; el texto ya es legible.
     Other(String),
 }
@@ -165,6 +172,13 @@ impl std::fmt::Display for Warning {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Warning::SignedDocument => write!(f, "documento firmado criptográficamente"),
+            Warning::EncryptionRemoved => write!(
+                f,
+                "el documento estaba cifrado y la salida no lo está: se perdieron sus restricciones de permisos"
+            ),
+            Warning::OriginalKept => {
+                write!(f, "sin mejora: se conservó el documento original")
+            }
             Warning::ImageSkipped(id) => write!(f, "imagen omitida (object {id})"),
             Warning::StreamsSkipped { count, reason } => {
                 write!(f, "{count} stream(s) omitido(s) por límite de {reason}")

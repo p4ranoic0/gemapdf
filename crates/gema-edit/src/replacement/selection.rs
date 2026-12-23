@@ -6,7 +6,7 @@ use super::*;
 pub(super) struct Selected {
     pub(super) start: usize,
     pub(super) end: usize,
-    pub(super) font_key: usize,
+    pub(super) font_key: FontKey,
     pub(super) glyphs: Vec<Glyph>,
     pub(super) original_text: Option<String>,
 }
@@ -86,7 +86,7 @@ pub(super) fn select_sequence(
     Ok(Some(Selected {
         start: hit_start,
         end: hit_end,
-        font_key: font.key,
+        font_key: font.key.clone(),
         glyphs,
         original_text: Some(text),
     }))
@@ -104,7 +104,7 @@ pub(super) fn inventory_codes(
     content: &Content,
     text: &PageText,
     fonts: &HashMap<Vec<u8>, FontDefinition>,
-    wanted_key: usize,
+    wanted_key: &FontKey,
     inventory: &mut HashMap<char, Vec<CodeCandidate>>,
 ) {
     for glyph in &text.glyphs {
@@ -114,7 +114,7 @@ pub(super) fn inventory_codes(
         let Some(font) = fonts.get(&glyph.font_res_name) else {
             continue;
         };
-        if font.key != wanted_key {
+        if font.key != *wanted_key {
             continue;
         }
         let Some(bytes) = glyph_bytes(content, glyph) else {

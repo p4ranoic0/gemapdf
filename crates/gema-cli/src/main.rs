@@ -166,7 +166,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 },
             )
             .map_err(|e| e.to_string())?;
-            fs::write(&output, &res.output).map_err(|e| e.to_string())?;
+            write_atomic(Path::new(&output), &res.output)?;
             let r = res.report;
             if json || json_images {
                 // stdout es JSON puro: cualquier aviso va a stderr.
@@ -194,8 +194,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     .warnings
                     .iter()
                     .any(|w| matches!(w, gema_compress::Warning::Grayscale { applied: false, .. }));
+                let original_kept = r.warnings.contains(&gema_compress::Warning::OriginalKept);
                 let message = if unapplied_gray {
                     "se conservó el documento firmado original; no se aplicó el modo gris"
+                } else if original_kept {
+                    "se conservó el documento firmado original; comprimir no reducía su tamaño"
                 } else {
                     match signatures {
                     SignaturePolicy::Strict => {
@@ -230,6 +233,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     warning,
                     gema_compress::Warning::FontSubsetting { .. }
                         | gema_compress::Warning::Grayscale { .. }
+                        | gema_compress::Warning::EncryptionRemoved
                 ) {
                     println!("{warning}");
                 }
@@ -380,6 +384,58 @@ struct CliReport<'a> {
     not_guaranteed_because: Vec<&'static str>,
 }
 
+/// Escribe `bytes` en `output` sin dejarlo nunca a medias: temporal en el mismo
+/// directorio y rename. Un destino existente conserva sus permisos y, si es un
+/// enlace simbólico, el enlace.
+fn write_atomic(output: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let fail = |e: std::io::Error| format!("cannot write {}: {e}", output.display());
+    let target = fs::canonicalize(output).unwrap_or_else(|_| output.to_path_buf());
+    let existing = fs::metadata(&target).ok();
+    if let Some(existing) = &existing {
+        // /dev/stdout, una tubería…: no hay archivo que reemplazar.
+        if !existing.is_file() {
+            return fs::write(&target, bytes).map_err(fail);
+        }
+        // Rename no mira los permisos del destino: sin esto pisaría uno de sólo
+        // lectura.
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&target)
+            .map_err(fail)?;
+    }
+    let mut created = None;
+    for attempt in 0..16u32 {
+        let candidate =
+            target.with_file_name(format!(".gema-tmp-{}-{attempt}", std::process::id()));
+        match fs::File::create_new(&candidate) {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            // Directorio sin permiso de escritura: el archivo que ya existe sólo
+            // se puede escribir en su sitio.
+            Err(_) if existing.is_some() => return fs::write(&target, bytes).map_err(fail),
+            Err(e) => return Err(format!("cannot create temporary output: {e}")),
+        }
+    }
+    let (temporary, mut file) = created.ok_or("cannot create a unique temporary output")?;
+    let written = (|| {
+        file.write_all(bytes)?;
+        if let Some(existing) = existing {
+            file.set_permissions(existing.permissions())?;
+        }
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, &target)
+    })();
+    written.map_err(|e| {
+        let _ = fs::remove_file(&temporary);
+        fail(e)
+    })
+}
+
 fn remove_text(
     input: &Path,
     output: &Path,
@@ -413,48 +469,7 @@ fn remove_text(
     } else {
         human_summary(&result, output)
     };
-    let parent = output.parent().unwrap_or_else(|| Path::new("."));
-    use std::fs::OpenOptions;
-    use std::io::Write;
-    let mut temporary = None;
-    for attempt in 0..16u32 {
-        let candidate = parent.join(format!(
-            ".{}.gema-tmp-{}-{attempt}",
-            output
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("output"),
-            std::process::id()
-        ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(mut file) => {
-                if let Err(e) = file.write_all(&result.output) {
-                    let _ = fs::remove_file(&candidate);
-                    return Err(json_error(&format!(
-                        "cannot write {}: {e}",
-                        output.display()
-                    )));
-                }
-                temporary = Some(candidate);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(json_error(&format!("cannot create temporary output: {e}"))),
-        }
-    }
-    let temporary =
-        temporary.ok_or_else(|| json_error("cannot create a unique temporary output"))?;
-    if let Err(e) = fs::rename(&temporary, output) {
-        let _ = fs::remove_file(&temporary);
-        return Err(json_error(&format!(
-            "cannot rename temporary output to {}: {e}",
-            output.display()
-        )));
-    }
+    write_atomic(output, &result.output).map_err(|e| json_error(&e))?;
     let mut stdout = std::io::stdout().lock();
     if let Err((code, message)) = report_exit(&mut stdout, &rendered, output) {
         eprintln!("{message}");

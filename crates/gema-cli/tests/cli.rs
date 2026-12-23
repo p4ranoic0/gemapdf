@@ -205,3 +205,78 @@ fn json_cli() {
     let w = ws.iter().find(|w| w["kind"] == "grayscale").unwrap();
     assert!(w["grayscale"]["residual_pages"].is_array());
 }
+
+/// PDF cuya salida ronda los 64 KiB: contenido que no se puede comprimir.
+#[cfg(unix)]
+fn incompressible_pdf() -> Vec<u8> {
+    let mut doc = Document::load_mem(&minimal_pdf()).unwrap();
+    let mut state = 0x1234_5678u32;
+    let noise = (0..64 * 1024).map(|_| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as u8
+    });
+    let noise = doc.add_object(Stream::new(dictionary! {}, noise.collect()));
+    doc.catalog_mut().unwrap().set("Noise", noise);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_write_leaves_the_previous_output_intact() {
+    let input = temp_path("input.pdf");
+    let dir = input.parent().unwrap();
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(&input, incompressible_pdf()).unwrap();
+    let output = dir.join("output.pdf");
+    std::fs::write(&output, b"anterior").unwrap();
+    // Límite de tamaño de archivo de unos pocos KiB: la escritura falla a medias.
+    let status = Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 4; exec \"$@\"", "sh"])
+        .arg(env!("CARGO_BIN_EXE_gema"))
+        .arg("compress")
+        .args([&input, &output])
+        .output()
+        .unwrap()
+        .status;
+    assert!(!status.success());
+    assert_eq!(std::fs::read(&output).unwrap(), b"anterior");
+    assert_eq!(
+        std::fs::read_dir(dir).unwrap().count(),
+        2,
+        "quedó un temporal"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_an_output_keeps_its_permissions_and_symlink() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let input = temp_path("input.pdf");
+    let dir = input.parent().unwrap();
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(&input, minimal_pdf()).unwrap();
+    let (real, link) = (dir.join("real.pdf"), dir.join("link.pdf"));
+    std::fs::write(&real, b"anterior").unwrap();
+    symlink("real.pdf", &link).unwrap();
+    let compress = || {
+        Command::new(env!("CARGO_BIN_EXE_gema"))
+            .arg("compress")
+            .args([&input, &link])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    std::fs::set_permissions(&real, PermissionsExt::from_mode(0o640)).unwrap();
+    assert!(compress());
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert!(std::fs::read(&real).unwrap().starts_with(b"%PDF"));
+    let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+    std::fs::remove_dir_all(dir).unwrap();
+}

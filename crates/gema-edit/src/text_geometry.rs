@@ -710,6 +710,25 @@ fn page_form_names(doc: &Document, page_id: ObjectId) -> lopdf::Result<HashSet<V
     Ok(names)
 }
 
+/// `true` si el ExtGState `name` de la página cambia la fuente (`/Font`).
+fn gs_sets_font(doc: &Document, page_id: ObjectId, name: &[u8]) -> bool {
+    let mut current = Some(page_id);
+    let mut visited = HashSet::new();
+    while let Some(id) = current.filter(|id| visited.insert(*id)) {
+        let Ok(node) = doc.get_dictionary(id) else {
+            break;
+        };
+        let state = [b"Resources".as_slice(), b"ExtGState", name]
+            .iter()
+            .try_fold(node, |dict, key| resolved_dict(doc, dict.get(key).ok()?));
+        if let Some(state) = state {
+            return state.has(b"Font");
+        }
+        current = node.get(b"Parent").and_then(Object::as_reference).ok();
+    }
+    false
+}
+
 fn show_string(
     bytes: &[u8],
     operand_index: usize,
@@ -902,6 +921,15 @@ pub(crate) fn interpret_content(
                     text.params.font_size = size;
                 }
             }
+            // La fuente queda desconocida: el texto que sigue no se mide con la
+            // anterior, se declara no soportado.
+            "gs" => {
+                if let Some(Object::Name(name)) = operation.operands.first() {
+                    if gs_sets_font(doc, page_id, name) {
+                        text.params.font_name = None;
+                    }
+                }
+            }
             "Tm" => {
                 if let Some(matrix) = matrix_from_operands(&operation.operands) {
                     text.matrix = matrix;
@@ -1091,6 +1119,33 @@ mod tests {
         let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
         doc.trailer.set("Root", catalog_id);
         (doc, page_id)
+    }
+
+    #[test]
+    fn text_after_an_ext_gstate_font_is_not_measured_with_the_previous_one() {
+        let font = font_with_widths(65, vec![500.into()]);
+        let content =
+            b"BT /F1 10 Tf (A) Tj /GS0 gs (A) Tj /GS1 gs (A) Tj /F1 10 Tf 1 0 0 1 0 50 Tm (A) Tj ET";
+        let (mut doc, page_id) = doc_with_resources(content, vec![("F1", font)], None);
+        let other = doc.add_object(font_with_widths(65, vec![900.into()]));
+        let page = doc.get_dictionary_mut(page_id).unwrap();
+        let resources = page.get_mut(b"Resources").unwrap().as_dict_mut().unwrap();
+        resources.set(
+            "ExtGState",
+            dictionary! {
+                "GS0" => dictionary! { "ca" => 1 },
+                "GS1" => dictionary! { "Font" => vec![Object::Reference(other), 20.into()] },
+            },
+        );
+        let text = interpret_page_text(&doc, page_id).unwrap();
+        assert_eq!(text.glyphs.len(), 3, "el texto con /GS1 no se mide");
+        assert!(matches!(
+            text.unsupported[..],
+            [super::Unsupported {
+                reason: UnsupportedReason::FontNotFound { .. },
+                ..
+            }]
+        ));
     }
 
     #[test]

@@ -10,6 +10,18 @@ pub fn strip_metadata(doc: &mut Document) {
     doc.trailer.remove(b"Info");
 }
 
+/// Evita que `Document::compress` filtre el XMP del catálogo: los lectores XMP
+/// esperan texto plano.
+pub fn keep_xmp_plain(doc: &mut Document) {
+    let id = doc
+        .catalog()
+        .and_then(|catalog| catalog.get(b"Metadata"))
+        .and_then(Object::as_reference);
+    if let Some(Object::Stream(xmp)) = id.ok().and_then(|id| doc.objects.get_mut(&id)) {
+        xmp.allows_compression = false;
+    }
+}
+
 /// Quita /PieceInfo (datos privados de aplicación) del catálogo, páginas,
 /// nodos /Pages y diccionarios de streams. Devuelve las claves eliminadas;
 /// los objetos huérfanos los elimina el `prune_objects` del cleanup habitual.
@@ -164,18 +176,31 @@ pub fn dedupe_streams(doc: &mut Document) {
     }
 }
 
+/// Clave máxima por imagen (un diccionario normal son cientos de bytes más un
+/// perfil ICC de pocos MiB) y total por documento. La imagen que no cabe no se
+/// deduplica.
+const MAX_KEY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_TOTAL_KEY_BYTES: usize = 512 * 1024 * 1024;
+
 /// Serialización canónica de un objeto para comparar por valor: resuelve
 /// referencias (con tope de profundidad) y ordena las claves de diccionario.
-/// Ante un ciclo o una referencia rota escribe un marcador que nunca coincide
-/// con un valor real, de modo que no fusiona por error.
-fn canonical_key(doc: &Document, obj: &Object, out: &mut Vec<u8>, depth: u8) {
-    if depth > 16 {
-        out.extend_from_slice(b"!deep");
-        return;
+/// Ante una referencia rota escribe un marcador que nunca coincide con un valor
+/// real, de modo que no fusiona por error. `None` si es demasiado profunda o se
+/// pasa de `max` bytes: resolver referencias compartidas puede crecer exponencialmente.
+fn canonical_key(
+    doc: &Document,
+    obj: &Object,
+    out: &mut Vec<u8>,
+    depth: u8,
+    max: usize,
+) -> Option<()> {
+    // Todo nodo escribe al menos un byte: acotar la clave acota el trabajo.
+    if depth > 16 || out.len() > max {
+        return None;
     }
     match obj {
         Object::Reference(id) => match doc.get_object(*id) {
-            Ok(target) => canonical_key(doc, target, out, depth + 1),
+            Ok(target) => canonical_key(doc, target, out, depth + 1, max)?,
             Err(_) => {
                 out.extend_from_slice(b"!ref");
                 out.extend_from_slice(&id.0.to_le_bytes());
@@ -191,7 +216,7 @@ fn canonical_key(doc: &Document, obj: &Object, out: &mut Vec<u8>, depth: u8) {
                 out.extend_from_slice(key);
                 out.push(b' ');
                 if let Ok(value) = dict.get(key) {
-                    canonical_key(doc, value, out, depth + 1);
+                    canonical_key(doc, value, out, depth + 1, max)?;
                 }
             }
             out.push(b'>');
@@ -200,14 +225,14 @@ fn canonical_key(doc: &Document, obj: &Object, out: &mut Vec<u8>, depth: u8) {
             let mut dict = stream.dict.clone();
             dict.remove(b"Length");
             out.extend_from_slice(b"stream");
-            canonical_key(doc, &Object::Dictionary(dict), out, depth + 1);
+            canonical_key(doc, &Object::Dictionary(dict), out, depth + 1, max)?;
             out.extend_from_slice(&(stream.content.len() as u64).to_le_bytes());
             out.extend_from_slice(&stream.content);
         }
         Object::Array(items) => {
             out.push(b'[');
             for item in items {
-                canonical_key(doc, item, out, depth + 1);
+                canonical_key(doc, item, out, depth + 1, max)?;
                 out.push(b' ');
             }
             out.push(b']');
@@ -233,6 +258,7 @@ fn canonical_key(doc: &Document, obj: &Object, out: &mut Vec<u8>, depth: u8) {
             out.extend_from_slice(bytes);
         }
     }
+    Some(())
 }
 
 /// Resultado incremental de la deduplicación opt-in de XObjects de imagen.
@@ -312,6 +338,7 @@ pub fn dedupe_images(
 
     let mut remap = HashMap::new();
     let mut stats = ImageDedupeStats::default();
+    let mut budget = MAX_TOTAL_KEY_BYTES;
     for ids in by_content.values() {
         if ids.len() < 2 {
             continue;
@@ -325,7 +352,12 @@ pub fn dedupe_images(
             // ColorSpace nombre vs ref al mismo nombre, o dos ICC con los mismos
             // bytes, cuentan como iguales.
             let mut dict = Vec::new();
-            canonical_key(doc, &Object::Dictionary(render_dict(stream)), &mut dict, 0);
+            let render = Object::Dictionary(render_dict(stream));
+            let key = canonical_key(doc, &render, &mut dict, 0, MAX_KEY_BYTES.min(budget));
+            budget = budget.saturating_sub(dict.len());
+            if key.is_none() {
+                continue;
+            }
             if let Some(canonical_id) = canonical
                 .iter()
                 .find(|(_, candidate)| *candidate == dict)
@@ -1163,5 +1195,23 @@ mod tests {
             })
             .collect();
         assert_eq!(summaries, vec![(2, crate::LimitKind::StreamBytes)]);
+    }
+
+    #[test]
+    fn dedupe_abstains_on_dictionaries_that_expand_exponentially() {
+        // Siete niveles de 64 referencias: 64^7 nodos con menos de 500 objetos.
+        let mut doc = Document::with_version("1.5");
+        let mut next = doc.add_object(Object::Null);
+        for _ in 0..7 {
+            next = doc.add_object(vec![Object::Reference(next); 64]);
+        }
+        for name in ["A", "B"] {
+            doc.add_object(Stream::new(
+                dictionary! { "Subtype" => "Image", "Name" => name, "ColorSpace" => next },
+                b"mismos bytes".to_vec(),
+            ));
+        }
+        let stats = dedupe_images(&mut doc, &HashSet::new(), &HashSet::new());
+        assert_eq!(stats, ImageDedupeStats::default());
     }
 }

@@ -18,6 +18,9 @@
 //! los invariantes (comentarios F1/F2/F5/F8/F9/F10, P1/P2, bug del sello negro)
 //! son los mismos que tenía el monolito previo en `pipeline.rs`.
 
+use crate::image_opt::colorspace::{
+    conversion_drops_decode, decode_survives, jpeg_matches_color_space,
+};
 use crate::image_opt::jpeg::JpegRecompressor;
 use crate::image_opt::{downsample, target_dimensions, Encoded, RawImage, Recompressor};
 use crate::report::{ImageAction, ImageSkipReason, ImageStat, Warning};
@@ -267,6 +270,20 @@ fn load(
             ));
         }
     };
+    // `/Mask` por clave de color: compara muestras exactas, que la pérdida, el
+    // remuestreo o el cambio de espacio alteran. Con /SMask no se aplica.
+    if !has_smask
+        && dict
+            .get(b"Mask")
+            .and_then(|m| doc.dereference(m))
+            .is_ok_and(|(_, m)| m.as_array().is_ok())
+    {
+        return Load::Done(skipped(
+            id,
+            stream.content.len() as u64,
+            ImageSkipReason::UnsupportedColorSpace,
+        ));
+    }
     // F9: leemos Width/Height como i64 y validamos antes de convertir a u32. Un
     // valor negativo o absurdamente grande se envolvería silenciosamente con
     // `as u32`. Si las dimensiones no son sanas (<= 0 o > 100_000 px por lado)
@@ -390,7 +407,7 @@ fn unsupported_reason(doc: &Document, stream: &Stream) -> ImageSkipReason {
             .is_some_and(|head| head == b"ICCBased" || head == b"Indexed" || head == b"I"),
         _ => false,
     };
-    if !supported_color_space {
+    if !supported_color_space || !decode_survives(doc, dict) {
         return ImageSkipReason::UnsupportedColorSpace;
     }
     ImageSkipReason::DecodeFailed
@@ -465,6 +482,9 @@ fn decode(
             }),
         };
     }
+    if !decode_survives(doc, &src.stream_for_flate.dict) {
+        return Err(DecodeFailure::Unsupported);
+    }
     // Lever A: cadena `[…, DCTDecode]` — des-encadena el prefijo (Flate/A85/
     // AHx/RL) para obtener el JPEG interno; esos bytes siguen la ruta DCT
     // normal (incluida la detección CMYK). `None` = no es ese caso.
@@ -483,6 +503,12 @@ fn decode(
                 });
             }
         }
+    }
+
+    if crate::image_opt::jpeg::jpeg_components(dct_bytes)
+        .is_some_and(|n| !jpeg_matches_color_space(doc, &src.stream_for_flate.dict, n))
+    {
+        return Err(DecodeFailure::Unsupported);
     }
 
     // Si la decodificación CMYK falla, preservamos el original (no corromper).
@@ -683,6 +709,11 @@ fn write_image(doc: &mut Document, w: WriteReq) -> ImageOutcome {
     } = w;
     // F5: guardamos la longitud antes de mover `bytes` (sin clonar).
     let new_len = encoded.bytes.len() as u64;
+    let drop_decode = gray_converted
+        || doc
+            .get_object(id)
+            .and_then(Object::as_stream)
+            .is_ok_and(|s| conversion_drops_decode(doc, &s.dict));
     let replaced = match doc.get_object_mut(id).and_then(|obj| obj.as_stream_mut()) {
         Ok(stream) => {
             stream.set_content(encoded.bytes);
@@ -699,10 +730,12 @@ fn write_image(doc: &mut Document, w: WriteReq) -> ImageOutcome {
             stream.dict.remove(b"DecodeParms");
             // Sólo tiene sentido con `/JPXDecode`, que ya no es el filtro.
             stream.dict.remove(b"SMaskInData");
-            if gray_converted {
-                // La pre-flight sólo admite Decode identidad, pero su array
-                // conserva el número de componentes fuente (RGB/CMYK).
+            if drop_decode {
+                // Sólo llega acá un Decode identidad, pero su array conserva
+                // el número de componentes fuente (RGB/CMYK/Indexed).
                 stream.dict.remove(b"Decode");
+            }
+            if gray_converted {
                 stream.dict.remove(b"DP");
             }
             // NB: la entrada /SMask (si existe) se deja intacta a propósito:
@@ -748,7 +781,7 @@ fn write_image(doc: &mut Document, w: WriteReq) -> ImageOutcome {
 pub(crate) struct ImageParams {
     pub(crate) grayscale: bool,
     pub(crate) gray_eligible: bool,
-    pub(crate) gray_preserve: bool,
+    pub(crate) keep_original: bool,
     pub(crate) quality: u8,
     /// Modo perceptual: SSIM2 objetivo (spec 2026-07-11). `Some(τ)` solo si la
     /// imagen es elegible (el pipeline ya filtró tamaño mínimo); la etapa
@@ -765,7 +798,7 @@ pub(crate) struct ImageParams {
     pub(crate) max_image_bytes: Option<u64>,
     /// Downsampling habilitado (opts.downsample).
     pub(crate) downsample: bool,
-    /// DPI efectivo real de la imagen (máximo entre sus usos), derivado del
+    /// DPI efectivo real de la imagen (mínimo entre sus usos), derivado del
     /// CTM. `None` → no se hace downsampling (fallback conservador).
     pub(crate) effective_dpi: Option<f32>,
     /// La pre-flight de firmas/sellos la marcó preservable: bytes ORIGINALES.
@@ -794,7 +827,7 @@ pub(crate) fn prepare_image(
     p: &ImageParams,
     #[cfg(feature = "perceptual")] cache: &crate::image_opt::perceptual::SearchCache,
 ) -> Prepared {
-    if p.gray_preserve {
+    if p.keep_original {
         if let Ok(stream) = doc.get_object(id).and_then(Object::as_stream) {
             let mut outcome = preserved(id, stream.content.len() as u64);
             outcome.stat.action = ImageAction::Kept;

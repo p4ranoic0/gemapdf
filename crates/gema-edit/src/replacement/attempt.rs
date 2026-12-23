@@ -172,7 +172,7 @@ pub(super) fn attempt_replacement(
             &other_page.content,
             &other_page.text,
             &other_fonts,
-            selected.font_key,
+            &selected.font_key,
             &mut scan.codes,
         );
         if replacement

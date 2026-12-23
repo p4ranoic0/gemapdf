@@ -226,7 +226,7 @@ sys.exit(0 if json.load(open(sys.argv[1]))["version"] == sys.argv[2] else 1)' "$
       printf '+ comprobar artefactos completos y parciales contra %s antes del push\n' "$wasm_tag"
     fi
     npm_commit=$(git rev-parse "$wasm_tag^{commit}")
-    run git push origin "$npm_commit:refs/heads/npm" "refs/tags/$wasm_tag"
+    run git push --atomic origin "$npm_commit:refs/heads/npm" "refs/tags/$wasm_tag"
   else
     if ! "$publish"; then
       printf '+ mktemp -d (directorio temporal para el worktree npm)\n'
@@ -241,7 +241,7 @@ sys.exit(0 if json.load(open(sys.argv[1]))["version"] == sys.argv[2] else 1)' "$
     # La rama npm no tiene Cargo.toml: el hook de pre-commit (Rust) del repo falla ahí.
     run git -C "$worktree" -c core.hooksPath=/dev/null commit "${message_args[@]}"
     run git -C "$worktree" tag -a "$wasm_tag" -m "gema-wasm $version"
-    run git -C "$worktree" push origin HEAD:refs/heads/npm "refs/tags/$wasm_tag"
+    run git -C "$worktree" push --atomic origin HEAD:refs/heads/npm "refs/tags/$wasm_tag"
     run git worktree remove "$worktree"
     worktree=''
   fi

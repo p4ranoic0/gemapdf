@@ -128,6 +128,62 @@ fn base_color(doc: &Document, cs: &Object) -> Option<FlateColor> {
     }
 }
 
+/// `/Decode` identidad del espacio de la imagen si al reescribirla cambia de
+/// espacio (Indexed y CMYK salen como RGB o gris): ahí el `/Decode` original deja
+/// de valer. `None` si las muestras se conservan tal cual.
+fn converted_decode_max(doc: &Document, dict: &lopdf::Dictionary) -> Option<f32> {
+    let cs = dict.get(b"ColorSpace").ok().and_then(|cs| resolve(doc, cs));
+    match cs {
+        None => Some(1.0),
+        Some(Object::Array(a))
+            if matches!(a.first().map(Object::as_name), Some(Ok(b"Indexed" | b"I"))) =>
+        {
+            Some(255.0)
+        }
+        Some(cs) => (base_color(doc, cs) == Some(FlateColor::Cmyk)).then_some(1.0),
+    }
+}
+
+/// `true` si reescribir la imagen debe quitar su `/Decode`.
+pub(crate) fn conversion_drops_decode(doc: &Document, dict: &lopdf::Dictionary) -> bool {
+    converted_decode_max(doc, dict).is_some()
+}
+
+/// `false` si la imagen trae un `/Decode` que la conversión de espacio perdería.
+pub(crate) fn decode_survives(doc: &Document, dict: &lopdf::Dictionary) -> bool {
+    let (Ok(value), Some(max)) = (dict.get(b"Decode"), converted_decode_max(doc, dict)) else {
+        return true;
+    };
+    matches!(resolve(doc, value), Some(Object::Array(a)) if a.iter().enumerate().all(|(i, v)| {
+        v.as_float().ok() == Some(if i % 2 == 0 { 0.0 } else { max })
+    }))
+}
+
+/// `true` si un JPEG de `components` canales se ve igual con el `/ColorSpace`
+/// del diccionario que con el `Device*` con que se reescribe. Sin `/ColorSpace`
+/// manda el JPEG. Separation, DeviceN, Lab e Indexed reinterpretan las muestras.
+pub(crate) fn jpeg_matches_color_space(
+    doc: &Document,
+    dict: &lopdf::Dictionary,
+    components: u8,
+) -> bool {
+    let Ok(cs) = dict.get(b"ColorSpace") else {
+        return true;
+    };
+    let channels = match resolve(doc, cs) {
+        Some(Object::Array(a)) => match a.first().map(Object::as_name) {
+            Some(Ok(b"CalGray")) => Some(1),
+            Some(Ok(b"CalRGB")) => Some(3),
+            // `[/DeviceRGB]` equivale al nombre suelto.
+            _ if a.len() == 1 => base_color(doc, &a[0]).map(FlateColor::channels),
+            _ => base_color(doc, &Object::Array(a.clone())).map(FlateColor::channels),
+        },
+        Some(cs) => base_color(doc, cs).map(FlateColor::channels),
+        None => None,
+    };
+    channels == Some(usize::from(components))
+}
+
 /// Materializa la tabla `lookup` de un Indexed: puede ser un string literal o un
 /// stream (posiblemente con filtros → se decodifica). Devuelve los bytes crudos
 /// de la paleta o `None` si no se puede obtener/decodificar.

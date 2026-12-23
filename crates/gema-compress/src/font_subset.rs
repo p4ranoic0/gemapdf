@@ -313,7 +313,7 @@ pub(crate) mod tests {
         panic!("missing test table")
     }
 
-    fn glyph(bytes: &[u8], gid: usize) -> &[u8] {
+    pub(crate) fn glyph(bytes: &[u8], gid: usize) -> &[u8] {
         let loca = table(bytes, b"loca");
         let start = u32::from_be_bytes(loca[gid * 4..gid * 4 + 4].try_into().unwrap()) as usize;
         let end =

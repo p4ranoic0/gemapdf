@@ -825,3 +825,60 @@ fn review_2_replacement_prunes_orphan_content() {
         .objects
         .contains_key(&orphan));
 }
+
+/// Textos extraídos con el ToUnicode de la fuente vigente en cada página.
+fn page_text(pdf: &[u8], page: u32) -> String {
+    let doc = Document::load_mem(pdf).unwrap();
+    let id = doc.get_pages()[&(page + 1)];
+    let fonts = font_definitions(&doc, id).unwrap();
+    let content = Content::decode(&doc.get_page_content(id).unwrap()).unwrap();
+    let text = interpret_content(&doc, id, &content).unwrap();
+    text.glyphs
+        .iter()
+        .map(|g| fonts[&g.font_res_name].mapping[&glyph_bytes(&content, g).unwrap()].clone())
+        .collect()
+}
+
+#[test]
+fn second_replacement_never_takes_codes_from_another_font() {
+    // Contenido, F1 y F2 contiguos: al borrar el contenido viejo, F2 pasa a
+    // ocupar en memoria el lugar de F1. En F2 el código 0x32 es «2»; en F1, «9».
+    let mut fx = Fixture::new();
+    let first = fx.content_stream(
+        dictionary! {},
+        b"BT /F1 10 Tf 1 0 0 1 100 700 Tm (01) Tj 0 -100 Td (2) Tj ET",
+    );
+    let f1 = fx.doc.new_object_id();
+    let f2 = fx.doc.new_object_id();
+    let u1 = to_unicode(&mut fx, &[("30", "0030"), ("31", "0031"), ("32", "0039")]);
+    let u2 = to_unicode(&mut fx, &[("30", "0030"), ("31", "0031"), ("32", "0032")]);
+    for (id, unicode) in [(f1, u1), (f2, u2)] {
+        let source = font(&mut fx, "SubsetFont", unicode, 3)
+            .as_reference()
+            .unwrap();
+        let dict = fx.doc.objects.remove(&source).unwrap();
+        fx.doc.objects.insert(id, dict);
+    }
+    let fonts = |id: ObjectId| Some(dictionary! { "Font" => dictionary! { "F1" => id } });
+    fx.add_page(first, fonts(f1), vec![]);
+    let other = fx.content_stream(dictionary! {}, b"BT /F1 10 Tf 1 0 0 1 100 700 Tm (2) Tj ET");
+    fx.add_page(other, fonts(f2), vec![]);
+
+    let expect = |text: &str, new: &str| TextReplacement {
+        expected_text: Some(text.into()),
+        ..replacement(text, 0, new)
+    };
+    let result = replace_text_glyphs(
+        &fx.bytes(),
+        &[expect("01", "10"), expect("10", "12")],
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(result.replacements[0].status, ReplacementStatus::Replaced);
+    assert_eq!(page_text(&result.output, 0), "109");
+    assert_eq!(
+        result.replacements[1].status,
+        ReplacementStatus::SkippedNoReusableCode,
+        "F1 no tiene ningún «2»"
+    );
+}

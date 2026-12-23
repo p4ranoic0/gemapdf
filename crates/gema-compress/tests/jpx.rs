@@ -405,3 +405,18 @@ fn jpx_rgb_colorspace_in_dict_is_accepted() {
     let res = compress(&input, &screen()).unwrap();
     assert_eq!(res.report.images[0].skip_reason, None);
 }
+
+#[test]
+fn jpx_memory_limit_applies_to_the_reduced_image() {
+    // Límite que ya admite la imagen (8 bytes por píxel, estimación de
+    // `max_image_bytes`) pero no 20 por píxel a tamaño completo: a 600 dpi se
+    // decodifica reducida, así que cabe.
+    let input = jpx_pdf(GRAD, 400, 320, 600.0, dictionary! {});
+    let opts = CompressOptions {
+        max_image_bytes: Some(400 * 320 * 12),
+        ..screen()
+    };
+    let res = compress(&input, &opts).unwrap();
+    assert_eq!(res.report.images[0].skip_reason, None);
+    assert_eq!(name(&only_image(&res.output).0, b"Filter"), b"DCTDecode");
+}

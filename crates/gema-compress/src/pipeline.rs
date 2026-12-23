@@ -13,6 +13,9 @@ pub struct CompressResult {
     pub report: Report,
 }
 
+/// Resolución mínima para tratar como escaneo un raster reconstruido.
+const MIN_SCAN_DPI: f32 = 100.0;
+
 /// Parte una secuencia ordenada de estimaciones en lotes que respetan el
 /// presupuesto y el máximo de elementos. Una imagen mayor que el presupuesto
 /// corre sola: `max_image_bytes` es el mecanismo para rechazarla por completo.
@@ -132,9 +135,10 @@ pub fn compress_with_control(
     for (id, dpi) in rebuilt.dpi {
         dpi_map
             .entry(id)
-            .and_modify(|d| *d = d.max(dpi))
+            .and_modify(|d| *d = d.min(dpi))
             .or_insert(dpi);
     }
+    crate::raster_rebuild::include_form_uses(&doc, &mut dpi_map, opts.max_stream_bytes);
     let has_scanned_pages = has_scanned_pages || rebuilt.images > 0;
     let report0 =
         crate::analyze::report_from_doc_with_scan(&doc, input.len() as u64, has_scanned_pages);
@@ -213,13 +217,19 @@ pub fn compress_with_control(
     let mut stats = Vec::new();
     let mut img_warnings = Vec::new();
 
+    // Rects de 1 unidad pero gruesos en página (mapa de calor, QR): no son
+    // píxeles de un escaneo y se dejan sin pérdida.
+    let low_dpi_raster = |id: lopdf::ObjectId| {
+        rebuilt_ids.contains(&id) && dpi_map.get(&id).is_some_and(|dpi| *dpi < MIN_SCAN_DPI)
+    };
     // Parámetros por-imagen: lookups read-only en los mapas ya construidos.
     let mk_params = |id: lopdf::ObjectId| ImageParams {
         grayscale: opts.grayscale,
-        gray_preserve: !preserve.contains(&id)
-            && gray_plan
-                .as_ref()
-                .is_some_and(|plan| plan.residual.contains_key(&id)),
+        keep_original: !preserve.contains(&id)
+            && (low_dpi_raster(id)
+                || gray_plan
+                    .as_ref()
+                    .is_some_and(|plan| plan.residual.contains_key(&id))),
         gray_eligible: gray_plan
             .as_ref()
             .is_some_and(|plan| plan.eligible.contains(&id)),
@@ -398,6 +408,8 @@ pub fn compress_with_control(
 
     if opts.remove_metadata {
         crate::rewrite::strip_metadata(&mut doc);
+    } else {
+        crate::rewrite::keep_xmp_plain(&mut doc);
     }
     crate::rewrite::strip_piece_info(&mut doc);
     let dedupe_stats = if opts.dedupe_images {
@@ -411,7 +423,10 @@ pub fn compress_with_control(
     let skipped_streams =
         crate::rewrite::cleanup_and_compress(&mut doc, opts.recompress_streams, max_stream_bytes);
     // Tras comprimir (para que el XMP no se recomprima): estampa la marca gemaPDF.
-    crate::rewrite::brand_metadata(&mut doc);
+    // Con `remove_metadata: false` no, porque reemplazaría la del documento.
+    if opts.remove_metadata {
+        crate::rewrite::brand_metadata(&mut doc);
+    }
     let output = crate::rewrite::serialize(&mut doc)?;
 
     // F5: movemos las warnings del reporte base en vez de clonarlas; luego le
@@ -497,9 +512,16 @@ pub fn compress_with_control(
             report.warnings.push(summary.warning(false));
         }
         report.output_size = Some(input.len() as u64);
-        report.warnings.push(Warning::Other(
-            "sin mejora: se conservó el documento original".into(),
-        ));
+        for stat in &mut report.images {
+            if matches!(
+                stat.action,
+                ImageAction::Recompressed | ImageAction::Downsampled
+            ) {
+                stat.action = ImageAction::Kept;
+                stat.output_bytes = stat.original_bytes;
+            }
+        }
+        report.warnings.push(Warning::OriginalKept);
         CompressResult {
             output: input.to_vec(),
             report: report.with_ratio(),
@@ -507,6 +529,9 @@ pub fn compress_with_control(
     } else {
         if let Some(summary) = font_summary {
             report.warnings.push(summary.warning(true));
+        }
+        if doc.was_encrypted() {
+            report.warnings.push(Warning::EncryptionRemoved);
         }
         report.output_size = Some(output.len() as u64);
         CompressResult {

@@ -196,12 +196,15 @@ impl ReplacementReport {
     }
 }
 
+/// Objeto donde vive la fuente y, si está incrustada en él, su nombre.
+type FontKey = (ObjectId, Vec<u8>);
+
 #[derive(Debug, Clone)]
 struct FontDefinition {
-    /// Identidad del diccionario de fuente dentro del documento actual. La
-    /// dirección distingue dos objetos con el mismo `/BaseFont` y los mismos
-    /// valores aparentes, que no son reutilizables entre sí en Fase 1.
-    key: usize,
+    /// Identidad del diccionario de fuente dentro del documento. Distingue dos
+    /// objetos con el mismo `/BaseFont` y los mismos valores aparentes, que no
+    /// son reutilizables entre sí en Fase 1.
+    key: FontKey,
     mapping: HashMap<Vec<u8>, String>,
 }
 

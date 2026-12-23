@@ -3,6 +3,45 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.14.9 — 2026-12-23
+
+### Fixed
+
+- Compression no longer changes how these images look; when the pixels cannot be
+  carried over faithfully the image is kept as it was:
+  - CMYK or Indexed images with a non-default `/Decode` came out inverted or
+    with wrong colors, and a leftover `/Decode` could outlive the conversion.
+  - JPEGs in Separation, DeviceN, Lab or Indexed spaces were rewritten as plain
+    gray or RGB.
+  - Images with a color-key `/Mask` lost their transparency.
+- An image drawn at several sizes is downsampled for its largest use, including
+  uses inside Form XObjects, instead of its smallest one. Such documents may be
+  larger than before.
+- Vector QR codes, single-color drawings and heat maps made of rectangles are no
+  longer mistaken for shredded scans. Rasters rebuilt below 100 dpi stay
+  lossless.
+- Font subsetting and text geometry honor fonts selected through an ExtGState
+  `/Font`. Subsetting could drop glyphs that were still shown; `gema-edit` now
+  reports such text as unsupported instead of measuring it with the previous font.
+- `remove_metadata: false` really keeps `/Info` and the catalog XMP. `/PieceInfo`
+  is still always removed.
+- When the original document is returned because compression did not help, the
+  report no longer says that it was modified or that its images were recompressed.
+- Text replacement could reuse character codes from a different font when one call
+  carried several replacements.
+- JPEG 2000: `max_image_bytes` applies to the reduced image that is decoded, and
+  codestreams that declare huge numbers of coding passes without data are rejected.
+- Image deduplication bounds the work spent comparing shared dictionaries.
+- `gema compress` and `gema remove-text` replace an existing output atomically,
+  keeping its permissions and symbolic links.
+
+### Added
+
+- `Warning::EncryptionRemoved` (`encryption_removed`): the input was encrypted
+  with an empty user password and the output is not. The CLI prints it.
+- `Warning::OriginalKept` (`original_kept`) replaces the untyped `other` warning
+  with the same text.
+
 ## 0.14.8 — 2026-12-22
 
 ### Fixed

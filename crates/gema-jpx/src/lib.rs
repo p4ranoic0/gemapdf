@@ -52,6 +52,12 @@ pub struct Image {
     /// `width × height × components` samples, row-major and interleaved.
     pub samples: Vec<u8>,
 }
+// shortcut: presupuesto fijo de muestras × pasadas, no en `Limits` para no romper
+// la API pública; mover a `Limits` en el próximo minor. La parte fija cubre
+// 100 Mpx a 42 pasadas; el resto escala con los bytes que de verdad llegaron.
+const MAX_PASS_SAMPLES: u64 = 1 << 32;
+const PASS_SAMPLES_PER_BYTE: u64 = 2048;
+
 /// Decodes a JP2 file or a raw codestream (starting with `FF4F`) to 8-bit samples.
 pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Image, JpxError> {
     let raw = boxes::codestream(bytes)?;
@@ -79,6 +85,8 @@ pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Image, JpxError> {
         .try_reserve_exact(len)
         .map_err(|_| JpxError::Limit("output allocation"))?;
     samples.resize(len, 0);
+    let mut budget =
+        MAX_PASS_SAMPLES.saturating_add(PASS_SAMPLES_PER_BYTE.saturating_mul(raw.len() as u64));
     // Only one tile's bands, concatenated packets and component planes are live
     // at a time. The output and pixel limit always cover the entire image.
     for tile in &header.tiles {
@@ -93,6 +101,12 @@ pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Image, JpxError> {
         }
         let body = tile.data(raw)?;
         tier2::read_packets(&body, &header, &mut bands)?;
+        for block in bands.iter().filter(|b| b.retained).flat_map(|b| &b.blocks) {
+            let area = u64::from(block.x1 - block.x0) * u64::from(block.y1 - block.y0);
+            budget = budget
+                .checked_sub(area * u64::from(block.passes))
+                .ok_or(JpxError::Limit("coding passes"))?;
+        }
         let reduced = tile.bounds.reduced(opts.discard_levels);
         let planes = decode_tile(&header, tile.bounds, &bands, opts.discard_levels)?;
         let channels = usize::from(components);

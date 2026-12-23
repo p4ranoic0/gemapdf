@@ -215,8 +215,8 @@ fn rect_gradient_is_pixel_identical() {
     let (id, _) = raster(&f);
     assert_eq!(
         stats.dpi.get(&id),
-        Some(&288.),
-        "matrices de forms anidados y máximo entre usos"
+        Some(&144.),
+        "matrices de forms anidados y mínimo entre usos"
     );
 }
 
@@ -943,4 +943,33 @@ fn rebuilt_scan_with_few_colors_still_goes_to_jpeg() {
         .map(|s| s.dict.get(b"Filter").unwrap().as_name().unwrap().to_vec())
         .collect();
     assert_eq!(filters, vec![b"DCTDecode".to_vec()]);
+}
+
+#[test]
+fn uses_inside_forms_lower_the_dpi_or_leave_it_unknown() {
+    let mut f = gradient();
+    let image = f.doc.add_object(Stream::new(
+        dictionary! { "Subtype" => "Image", "Width" => 100, "Height" => 100 },
+        vec![],
+    ));
+    let form = f
+        .doc
+        .get_object_mut(f.form)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap();
+    form.dict.set(
+        "Resources",
+        dictionary! { "XObject" => dictionary! { "Im" => image } },
+    );
+    form.set_content(zlib(b"q 200 0 0 200 0 0 cm /Im Do Q"));
+    // La página escala el form a 1/4: 50 pt → 144 dpi.
+    let mut dpi = std::collections::HashMap::from([(image, 720.0)]);
+    raster_rebuild::include_form_uses(&f.doc, &mut dpi, None);
+    assert_eq!(dpi.get(&image), Some(&144.0));
+    // Contenido ilegible: no se sabe el uso grande, así que no se reduce.
+    replace_raw(&mut f, b"(sin cerrar");
+    let mut dpi = std::collections::HashMap::from([(image, 720.0)]);
+    raster_rebuild::include_form_uses(&f.doc, &mut dpi, None);
+    assert!(dpi.is_empty());
 }

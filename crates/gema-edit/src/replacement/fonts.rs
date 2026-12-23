@@ -36,10 +36,35 @@ pub(super) fn font_definitions(
         {
             mapping = simple_mapping(doc, dict);
         }
-        let key = std::ptr::from_ref(dict) as usize;
+        let key = font_key(doc, page_id, &name);
         output.insert(name, FontDefinition { key, mapping });
     }
     Ok(output)
+}
+
+/// Objeto que define la fuente `name` de la página, con la misma precedencia que
+/// `get_page_fonts`. No sirve la dirección del diccionario: al reemplazar texto
+/// se insertan y borran objetos, y otra fuente puede ocupar ese lugar.
+fn font_key(doc: &Document, page_id: ObjectId, name: &[u8]) -> FontKey {
+    let (inline, ids) = doc.get_page_resources(page_id).unwrap_or_default();
+    let inherited = ids
+        .into_iter()
+        .filter_map(|id| Some((id, doc.get_dictionary(id).ok()?)));
+    for (owner, resources) in inline.map(|d| (page_id, d)).into_iter().chain(inherited) {
+        let (owner, fonts) = match resources.get(b"Font") {
+            Ok(Object::Reference(id)) => (*id, doc.get_dictionary(*id).ok()),
+            Ok(Object::Dictionary(fonts)) => (owner, Some(fonts)),
+            _ => continue,
+        };
+        match fonts.and_then(|fonts| fonts.get(name).ok()) {
+            Some(Object::Reference(id)) if doc.get_dictionary(*id).is_ok() => {
+                return (*id, Vec::new())
+            }
+            Some(Object::Dictionary(_)) => return (owner, name.to_vec()),
+            _ => {}
+        }
+    }
+    (page_id, name.to_vec())
 }
 
 pub(super) fn is_symbolic_font(doc: &Document, dict: &lopdf::Dictionary) -> bool {

@@ -5,7 +5,8 @@
 //! puntos PDF con que se muestra es la escala del CTM; de ahí el DPI real:
 //! `dpi = px / (pt / 72)`. Este módulo interpreta el content stream de cada
 //! página (operadores `q`/`Q`/`cm`/`Do`) manteniendo una pila de CTM y acumula,
-//! por imagen, el **DPI máximo** entre todos sus usos en el documento.
+//! por imagen, el **DPI mínimo** entre todos sus usos: el más grande en página es
+//! el que limita cuánto se puede reducir sin que se vea borroso.
 
 use std::collections::{HashMap, HashSet};
 
@@ -143,7 +144,7 @@ fn page_image_names(doc: &Document, page_id: ObjectId) -> HashMap<Vec<u8>, Objec
 }
 
 /// Recorre el content stream de una página manteniendo la pila de CTM y, en
-/// cada `Do` de una imagen conocida, acumula el DPI efectivo máximo por imagen.
+/// cada `Do` de una imagen conocida, acumula el DPI efectivo mínimo por imagen.
 fn accumulate_page(doc: &Document, page_id: ObjectId, out: &mut HashMap<ObjectId, f32>) -> bool {
     const MIN_SCAN_COVERAGE: f32 = 0.80;
     const MIN_SCAN_RASTER_SIDE: u32 = 400;
@@ -194,10 +195,9 @@ fn accumulate_page(doc: &Document, page_id: ObjectId, out: &mut HashMap<ObjectId
                     if let Some(&img_id) = names.get(name) {
                         if let Some((px_w, px_h)) = image_px_dims(doc, img_id) {
                             if let Some(dpi) = effective_dpi(&ctm, px_w, px_h) {
-                                let entry = out.entry(img_id).or_insert(0.0);
-                                if dpi > *entry {
-                                    *entry = dpi;
-                                }
+                                out.entry(img_id)
+                                    .and_modify(|d| *d = d.min(dpi))
+                                    .or_insert(dpi);
                             }
                             if px_w >= MIN_SCAN_RASTER_SIDE && px_h >= MIN_SCAN_RASTER_SIDE {
                                 let painted_area = (ctm.a * ctm.d - ctm.b * ctm.c).abs();
@@ -232,7 +232,7 @@ fn accumulate_page(doc: &Document, page_id: ObjectId, out: &mut HashMap<ObjectId
     })
 }
 
-/// Calcula, para todo el documento, el DPI efectivo **máximo** de cada imagen
+/// Calcula, para todo el documento, el DPI efectivo **mínimo** de cada imagen
 /// XObject a partir del CTM de sus usos en los content streams de las páginas.
 /// Las imágenes que nunca se encuentran pintadas no aparecen en el mapa.
 #[cfg(test)]
@@ -461,14 +461,14 @@ mod tests {
     }
 
     #[test]
-    fn map_keeps_maximum_over_multiple_uses() {
+    fn map_keeps_minimum_over_multiple_uses() {
         // dos usos de la misma imagen: uno a 72 DPI (200pt) y otro a 144 DPI (100pt).
-        // Debe quedar el máximo (144).
+        // Debe quedar el mínimo (72): reducir para 144 borronearía el uso grande.
         let content = b"q 200 0 0 200 0 0 cm /Im0 Do Q q 100 0 0 100 0 0 cm /Im0 Do Q";
         let (doc, img_id) = doc_with_image(200, content, 400);
         let map = effective_dpi_map(&doc);
         let dpi = *map.get(&img_id).unwrap();
-        assert!((dpi - 144.0).abs() < 0.01, "dpi={dpi}");
+        assert!((dpi - 72.0).abs() < 0.01, "dpi={dpi}");
     }
 
     #[test]
