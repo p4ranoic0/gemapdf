@@ -45,11 +45,11 @@ GemaPDF takes a different approach: implement the actual PDF image-compression
 pipeline (parse, decode, downsample, re-encode, rewrite) in pure Rust, with no
 GPL/AGPL code anywhere in the tree. The payoff:
 
-- **WASM bundle size:** 1.90 MB pre-gzip (1,987,356 bytes), 0.74 MB with
-  `gzip -9` (773,967 bytes), versus ~14 MB for
+- **WASM bundle size:** 1.96 MB pre-gzip (2,057,130 bytes), 0.76 MB with
+  `gzip -9` (796,396 bytes), versus ~14 MB for
   `ghostscript-wasm` (measured on the `wasm-pack build --target web` output of
-  `crates/gema-wasm` at 0.14.10 — `pkg/gema_wasm_bg.wasm`, the artifact published
-  as `wasm-v0.14.10`; MB here
+  `crates/gema-wasm` at 0.14.11 — `pkg/gema_wasm_bg.wasm`, the artifact published
+  as `wasm-v0.14.11`; MB here
   means MiB; there is no Ghostscript in the dependency graph to
   compare against, so the 14 MB figure is the published size of AGPL
   ghostscript-wasm builds).
@@ -129,7 +129,7 @@ design rationale
 | [`gema-edit`](crates/gema-edit) | Removes glyphs, replaces text inside content streams, and reports residual risks and inspection gaps; it is not a redaction primitive. Selects, orders and rotates pages in place. | native + `wasm32-unknown-unknown` |
 | [`gema-jpx`](crates/gema-jpx) | JPEG 2000 decoder for the scanner profile (one tile, one layer, LRCP, 9/7, 8-bit gray or RGB), with reduced-resolution decoding. No dependencies, `no_std`. | `wasm32-unknown-unknown` + native |
 | [`gema-cli`](crates/gema-cli) | `gema` binary: `compress` and `analyze` a PDF, and `remove-text` from the command line. | native |
-| [`gema-wasm`](crates/gema-wasm) | `wasm-bindgen` bindings exposing `compress`, `analyze`, `compress_with_report`, `replace_text_glyphs`, `arrange_pages`, and `decrypt` to JS. | `wasm32-unknown-unknown` |
+| [`gema-wasm`](crates/gema-wasm) | `wasm-bindgen` bindings exposing `compress`, `analyze`, `compress_with_report`, `replace_text_glyphs`, `arrange_pages`, `decrypt`, and `encrypt` to JS. | `wasm32-unknown-unknown` |
 
 ## Usage
 
@@ -358,6 +358,14 @@ is not a redaction primitive.
 
 `decrypt(input, password)` returns a password-protected PDF without its
 encryption. It throws `wrong password` when the password does not open the file.
+
+`encrypt(input, password)` returns the PDF encrypted with AES-256 (PDF 2.0), with
+`password` required to open it and no usage restrictions. It throws
+`the document is encrypted` if it already was, and `invalid password: …` when the
+password is empty, longer than 127 bytes, or has characters that PDF readers
+interpret differently (such as `º` or emoji). `ñ` and accents are accepted, but
+Apple's PDFKit does not open any PDF with a non-ASCII password. The file is
+rewritten, so digital signatures stop validating; their visible image stays.
 
 `arrange_pages(input, plan)` keeps, orders and rotates pages of one document:
 `plan` is an array of `{ source, rotate? }` (0-based page index; `"r0"`,

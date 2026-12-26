@@ -78,6 +78,29 @@ export function edit_images(input, edits) {
 }
 
 /**
+ * Devuelve el PDF cifrado con AES-256: `password` es la que lo abre. Lanza
+ * `the document is encrypted` si ya lo estaba e `invalid password: …` si la
+ * contraseña está vacía, pasa de 127 bytes o tiene caracteres que cada lector
+ * interpreta distinto. Las firmas digitales dejan de ser válidas.
+ * @param {Uint8Array} input
+ * @param {string} password
+ * @returns {Uint8Array}
+ */
+export function encrypt(input, password) {
+    const ptr0 = passArray8ToWasm0(input, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(password, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.encrypt(ptr0, len0, ptr1, len1);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v3;
+}
+
+/**
  * Enumera imágenes del contenido directo: `{ page, index, name, rect, inline }`.
  *
  * `rect: { x, y, width, height }` usa coordenadas PDF de usuario, como

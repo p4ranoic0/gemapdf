@@ -4,6 +4,7 @@ export const memory: WebAssembly.Memory;
 export const arrange_pages: (a: number, b: number, c: any) => [number, number, number];
 export const decrypt: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const edit_images: (a: number, b: number, c: any) => [number, number, number];
+export const encrypt: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const list_images: (a: number, b: number) => [number, number, number];
 export const redact_text_regions: (a: number, b: number, c: any) => [number, number, number];
 export const remove_text_glyphs: (a: number, b: number, c: any) => [number, number, number];

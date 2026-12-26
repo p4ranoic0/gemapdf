@@ -79,6 +79,14 @@ export function decrypt(input: Uint8Array, password: string): Uint8Array;
 export function edit_images(input: Uint8Array, edits: any): any;
 
 /**
+ * Devuelve el PDF cifrado con AES-256: `password` es la que lo abre. Lanza
+ * `the document is encrypted` si ya lo estaba e `invalid password: …` si la
+ * contraseña está vacía, pasa de 127 bytes o tiene caracteres que cada lector
+ * interpreta distinto. Las firmas digitales dejan de ser válidas.
+ */
+export function encrypt(input: Uint8Array, password: string): Uint8Array;
+
+/**
  * Enumera imágenes del contenido directo: `{ page, index, name, rect, inline }`.
  *
  * `rect: { x, y, width, height }` usa coordenadas PDF de usuario, como
@@ -137,6 +145,7 @@ export interface InitOutput {
     readonly compress_with_report: (a: number, b: number, c: number, d: number, e: any, f: number) => [number, number, number];
     readonly decrypt: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly edit_images: (a: number, b: number, c: any) => [number, number, number];
+    readonly encrypt: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly list_images: (a: number, b: number) => [number, number, number];
     readonly redact_text_regions: (a: number, b: number, c: any) => [number, number, number];
     readonly remove_text_glyphs: (a: number, b: number, c: any) => [number, number, number];
