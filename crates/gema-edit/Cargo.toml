@@ -26,6 +26,10 @@ serde = ["dep:serde"]
 lopdf.workspace = true
 thiserror.workspace = true
 flate2.workspace = true
+# Las tres ya venían con lopdf: claves aleatorias y contraseñas normalizadas.
+getrandom = "0.4"
+stringprep = "0.1.5"
+unicode-normalization = "0.1"
 serde = { version = "1", features = ["derive"], optional = true }
 
 # Lectura paralela de PDFs sólo en nativo; el wasm mantiene el lector serial.

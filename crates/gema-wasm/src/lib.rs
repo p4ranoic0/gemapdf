@@ -304,6 +304,17 @@ pub fn decrypt(input: &[u8], password: &str) -> Result<Vec<u8>, JsError> {
         .map_err(|e| JsError::new(&e.to_string()))
 }
 
+/// Devuelve el PDF cifrado con AES-256: `password` es la que lo abre. Lanza
+/// `the document is encrypted` si ya lo estaba e `invalid password: …` si la
+/// contraseña está vacía, pasa de 127 bytes o tiene caracteres que cada lector
+/// interpreta distinto. Las firmas digitales dejan de ser válidas.
+#[cfg(feature = "edit")]
+#[wasm_bindgen]
+pub fn encrypt(input: &[u8], password: &str) -> Result<Vec<u8>, JsError> {
+    gema_edit::encrypt(input, password, &gema_edit::EditOptions::default())
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
 #[cfg(feature = "compress")]
 fn to_js_report(r: &Report, policy: Option<SignaturePolicy>) -> ReportJson {
     ReportJson::from_report(r, policy)

@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use gema_edit::{
-    arrange_pages, edit_images, list_images, remove_text_glyphs, EditOptions, ImageEdit,
-    ImageEditStatus, PageSpec, Rect, Rotation, TextRegion,
+    arrange_pages, decrypt, edit_images, encrypt, list_images, remove_text_glyphs, EditOptions,
+    ImageEdit, ImageEditStatus, PageSpec, Rect, Rotation, TextRegion,
 };
 use lopdf::{Document, Object};
 
@@ -680,5 +680,27 @@ fn corpus_redact_paragraph_line() {
             "LINE_REDACTION {name}: {:?} {:?} glyphs={}",
             page.status, page.reasons, before.regions[0].removed_glyphs
         );
+    }
+}
+
+#[test]
+fn corpus_survives_encryption_and_decryption() {
+    let opts = EditOptions::default();
+    for path in corpus_pdfs() {
+        let input = std::fs::read(&path).unwrap();
+        let sealed = encrypt(&input, "clave ñ", &opts).unwrap();
+        let output = decrypt(&sealed, "clave ñ", &opts).unwrap();
+        let before = Document::load_mem(&input).unwrap();
+        let after = Document::load_mem(&output).unwrap();
+        let (old, new) = (before.get_pages(), after.get_pages());
+        assert_eq!(old.len(), new.len(), "{}", path.display());
+        for (number, id) in &old {
+            assert_eq!(
+                before.get_page_content(*id).unwrap(),
+                after.get_page_content(new[number]).unwrap(),
+                "{} página {number}",
+                path.display()
+            );
+        }
     }
 }

@@ -3,6 +3,24 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.14.11 — 2026-12-26
+
+### Added
+
+- `gema_edit::encrypt` (and `encrypt` in `gema-wasm`) protects a PDF with a
+  password: AES-256, revision 6, no usage restrictions, and a random owner
+  password that is discarded. Passwords that PDF readers interpret differently are
+  rejected with `EditError::InvalidPassword`. Digital signatures stop validating;
+  their visible image stays.
+
+### Fixed
+
+- Streams with a wrong `/Length` no longer lose their content: compressing or
+  rearranging such a PDF could leave a page blank or drop a visible signature.
+  A stream whose end cannot be found is now an error.
+- `decrypt` opens AES-256 documents when the password has decomposed accents
+  (NFD).
+
 ## 0.14.10 — 2026-12-23
 
 ### Added

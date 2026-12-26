@@ -1,5 +1,7 @@
 //! Apertura de documentos cifrados.
 
+use std::borrow::Cow;
+
 use lopdf::encryption::decrypt_object;
 use lopdf::{Document, LoadOptions, Object};
 
@@ -22,8 +24,8 @@ pub fn decrypt(input: &[u8], password: &str, opts: &EditOptions) -> Result<Vec<u
     let parse = |e: lopdf::Error| EditError::Parse(e.to_string());
     let mut doc = Document::load_mem(input).map_err(parse)?;
     if doc.is_encrypted() {
-        check_password(&doc, password)?;
-        doc = Document::load_mem_with_options(input, LoadOptions::with_password(password))
+        let password = usable_password(&doc, password)?;
+        doc = Document::load_mem_with_options(input, LoadOptions::with_password(&password))
             .map_err(parse)?;
     }
     if !doc.was_encrypted() {
@@ -38,7 +40,7 @@ pub fn decrypt(input: &[u8], password: &str, opts: &EditOptions) -> Result<Vec<u
             "the decrypted document has no pages".into(),
         ));
     }
-    decrypt_stream_dicts(&mut doc);
+    complete(&mut doc, input)?;
     // Fuera la xref vieja, que aún cita /Encrypt, y los ObjStm ya desplegados.
     doc.prune_objects();
     let mut output = Vec::new();
@@ -50,7 +52,7 @@ pub fn decrypt(input: &[u8], password: &str, opts: &EditOptions) -> Result<Vec<u
 /// shortcut: hasta la revisión 4, lopdf 0.43 acepta más contraseñas de las que
 /// convierte bien en clave y entrega contenido ilegible sin error. Aquí se exige
 /// la que sí funciona; quitar esta comprobación cuando lopdf lo corrija.
-fn check_password(doc: &Document, password: &str) -> Result<(), EditError> {
+fn usable_password<'a>(doc: &Document, password: &'a str) -> Result<Cow<'a, str>, EditError> {
     let revision = doc
         .get_encrypted()
         .and_then(|dict| dict.get(b"R"))
@@ -62,7 +64,16 @@ fn check_password(doc: &Document, password: &str) -> Result<(), EditError> {
         doc.authenticate_raw_password(password)
     };
     if usable.is_ok() {
-        return Ok(());
+        return Ok(password.into());
+    }
+    // lopdf normaliza al autenticar pero no al derivar la clave: una ñ en dos
+    // partes (NFD) sólo abre si se le entrega ya normalizada.
+    if revision > 4 {
+        if let Ok(normalized) = stringprep::saslprep(password) {
+            if doc.authenticate_raw_password(normalized.as_bytes()).is_ok() {
+                return Ok(normalized);
+            }
+        }
     }
     match doc.authenticate_password(password) {
         Ok(()) => Err(EditError::UnsupportedPassword),
@@ -75,8 +86,19 @@ fn check_password(doc: &Document, password: &str) -> Result<(), EditError> {
 /// `Document::load_mem` con los diccionarios de los streams ya descifrados.
 pub(crate) fn load(input: &[u8]) -> Result<Document, EditError> {
     let mut doc = Document::load_mem(input).map_err(|e| EditError::Parse(e.to_string()))?;
-    decrypt_stream_dicts(&mut doc);
+    complete(&mut doc, input)?;
     Ok(doc)
+}
+
+/// Lo que lopdf deja a medias al cargar: diccionarios cifrados y streams perdidos.
+fn complete(doc: &mut Document, input: &[u8]) -> Result<(), EditError> {
+    // En este orden: el diccionario de un stream perdido ya viene descifrado.
+    decrypt_stream_dicts(doc);
+    if crate::stream_repair::repair_streams(doc, input) {
+        Ok(())
+    } else {
+        Err(EditError::Parse("a stream has no readable end".into()))
+    }
 }
 
 /// lopdf 0.43 descifra el contenido de los streams pero no los strings de su

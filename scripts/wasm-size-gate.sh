@@ -132,10 +132,15 @@
 #             compress: 1527942 (+2216) / 606567 gzip-9; edit: 1097337 (+26547) / 434719.
 #             techos subidos por decisión de HG (2026-12-23): función nueva pedida para el editor.
 #
+#   0.14.11   poner contraseña (`encrypt`) y streams con /Length erróneo  2057130  +69774  796396 +22429
+#             compress: 1539665 (+11723) / 610960 gzip-9; edit: 1155886 (+58549) / 453651.
+#             techos subidos por decisión de HG (2026-12-26): herramienta «Proteger PDF» y
+#             corrección de páginas en blanco. Medido en macOS desde un worktree.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-1987356}"
+CEILING="${1:-2057130}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 for variant in full compress edit; do
@@ -147,13 +152,13 @@ for variant in full compress edit; do
       build_args=(--target web)
       ;;
     compress)
-      ceiling=1527942
+      ceiling=1539665
       out_dir=pkg-compress
       out_name=gema_wasm_compress
       build_args=(--target web -- --no-default-features --features compress)
       ;;
     edit)
-      ceiling=1097337
+      ceiling=1155886
       out_dir=pkg-edit
       out_name=gema_wasm_edit
       build_args=(--target web -- --no-default-features --features edit)

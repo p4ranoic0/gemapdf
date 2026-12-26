@@ -26,7 +26,8 @@ pub enum EditError {
     /// El plan de [`crate::arrange_pages`] no se puede aplicar.
     #[error("invalid page plan: {0}")]
     PagePlan(crate::PagePlanError),
-    /// El documento está cifrado; las operaciones de páginas no lo tocan.
+    /// El documento está cifrado; ni las operaciones de páginas ni
+    /// [`crate::encrypt`] lo tocan.
     #[error("the document is encrypted")]
     Encrypted,
     /// La contraseña no abre el documento; sólo la produce [`crate::decrypt`].
@@ -36,6 +37,10 @@ pub enum EditError {
     /// produce [`crate::decrypt`].
     #[error("unsupported password")]
     UnsupportedPassword,
+    /// La contraseña no sirve para cifrar; el texto dice por qué. Sólo la
+    /// produce [`crate::encrypt`].
+    #[error("invalid password: {0}")]
+    InvalidPassword(&'static str),
 }
 
 /// Qué límite se superó.

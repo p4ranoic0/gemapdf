@@ -162,7 +162,7 @@ pub fn arrange_pages(
     if input.len() > opts.max_input_bytes {
         return Err(EditError::LimitExceeded(LimitKind::InputBytes));
     }
-    let mut doc = Document::load_mem(input).map_err(|e| EditError::Parse(e.to_string()))?;
+    let mut doc = crate::decrypt::load(input)?;
     // lopdf descifra solo con contraseña vacía; guardar escribiría el PDF sin cifrar.
     if doc.is_encrypted() || doc.was_encrypted() {
         return Err(EditError::Encrypted);

@@ -312,3 +312,16 @@ fn decrypt_returns_plain_documents_untouched_and_rejects_garbage() {
     assert_eq!(gema_wasm::decrypt(&input, "x").ok().unwrap(), input);
     assert!(gema_wasm::decrypt(b"no es un pdf", "x").is_err());
 }
+
+#[cfg(feature = "edit")]
+#[wasm_bindgen_test]
+fn encrypt_round_trips_with_fresh_randomness() {
+    let input = two_pages();
+    let first = gema_wasm::encrypt(&input, "clave ñ").ok().unwrap();
+    let second = gema_wasm::encrypt(&input, "clave ñ").ok().unwrap();
+    assert_ne!(first, second);
+    assert!(gema_wasm::decrypt(&first, "otra").is_err());
+    assert!(gema_wasm::decrypt(&first, "clave ñ").is_ok());
+    assert!(gema_wasm::encrypt(&first, "clave").is_err());
+    assert!(gema_wasm::encrypt(&input, "").is_err());
+}

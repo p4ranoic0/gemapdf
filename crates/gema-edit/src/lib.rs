@@ -30,6 +30,9 @@ pub use options::{EditOptions, ObjectBudget};
 mod decrypt;
 pub use decrypt::decrypt;
 
+mod encrypt;
+pub use encrypt::encrypt;
+
 mod images;
 pub use images::{
     edit_images, list_images, ImageDocumentReport, ImageEdit, ImageEditReport, ImageEditResult,
@@ -47,6 +50,7 @@ mod replacement;
 mod report;
 mod signature;
 mod stream_read;
+mod stream_repair;
 #[cfg(test)]
 pub(crate) mod test_support;
 

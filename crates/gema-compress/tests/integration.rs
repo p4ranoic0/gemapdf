@@ -340,3 +340,39 @@ fn quality_stays_above_psnr_threshold() {
         "PSNR demasiado bajo: {score:.2} dB (esperado > 30)"
     );
 }
+
+/// Un `/Length` erróneo dejaba la página en blanco al comprimir.
+#[test]
+fn a_wrong_stream_length_keeps_the_page() {
+    let drawing = "0 0 5 5 re f\n".repeat(200);
+    let mut input = b"%PDF-1.4\n".to_vec();
+    let mut table = String::from("xref\n0 5\n0000000000 65535 f \n");
+    for (i, body) in [
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Contents 4 0 R>>".into(),
+        format!(
+            "<</Length {}>>\nstream\n{drawing}endstream",
+            drawing.len() + 3
+        ),
+    ]
+    .iter()
+    .enumerate()
+    {
+        table += &format!("{:010} 00000 n \n", input.len());
+        input.extend(format!("{} 0 obj\n{body}\nendobj\n", i + 1).bytes());
+    }
+    let start = input.len();
+    input.extend(
+        format!("{table}trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n{start}\n%%EOF").bytes(),
+    );
+    let output = gema_compress::compress(&input, &gema_compress::CompressOptions::default())
+        .unwrap()
+        .output;
+    let doc = lopdf::Document::load_mem(&output).unwrap();
+    let content = doc.get_page_content(doc.get_pages()[&1]).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&content).matches(" re").count(),
+        200
+    );
+}

@@ -115,6 +115,9 @@ pub fn compress_with_control(
         return Err(GemaError::Encrypted);
     }
     decrypt_stream_dicts(&mut doc);
+    if !crate::stream_repair::repair_streams(&mut doc, input) {
+        return Err(GemaError::Parse("a stream has no readable end".into()));
+    }
     if let Some(limit) = opts.max_pages {
         // El reporte cuenta páginas con la misma expresión a propósito: ésta
         // es la comprobación temprana, antes del recorrido caro de geometría.

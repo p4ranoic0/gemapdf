@@ -83,6 +83,7 @@ mod lexical;
 
 mod raster_rebuild;
 mod rewrite;
+mod stream_repair;
 
 mod progress;
 pub use progress::{CancelSignal, Phase};
