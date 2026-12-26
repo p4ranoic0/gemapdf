@@ -4,7 +4,7 @@
 
 The PDF base encoding tables (`StandardEncoding`, `WinAnsiEncoding`,
 `MacRomanEncoding`) and the glyph-name-to-Unicode entries in
-`crates/gema-core/src/core14_metrics.rs` are derived from `lopdf` 0.43
+`crates/gema-edit/src/core14_metrics.rs` are derived from `lopdf` 0.43
 (`src/encodings/mappings.rs` and `src/encodings/glyphnames.rs`), available under
 the MIT License. `lopdf` is also a regular dependency of this project.
 
@@ -30,7 +30,7 @@ SOFTWARE.
 
 ## `@pdf-lib/standard-fonts` 1.0.0
 
-The Core14 AFM width data in `crates/gema-core/src/core14_metrics.rs` is derived
+The Core14 AFM width data in `crates/gema-edit/src/core14_metrics.rs` is derived
 from `@pdf-lib/standard-fonts`, available under the MIT License.
 
 Copyright (c) 2018 Andrew Dillon

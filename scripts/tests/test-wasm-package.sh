@@ -13,7 +13,12 @@ files = {f['path'] for f in json.load(open(sys.argv[1]))[0]['files']}
 for directory, name in [('', 'gema_wasm'), ('compress/', 'gema_wasm_compress'), ('edit/', 'gema_wasm_edit')]:
     for suffix in ['.js', '.d.ts', '_bg.wasm']:
         assert directory + name + suffix in files, (directory, suffix, files)
-print('npm pack --dry-run: los tres grupos incluidos.')
+for name in ['LICENSE-APACHE', 'LICENSE-MIT', 'THIRD_PARTY_NOTICES.md']:
+    assert name in files, (name, files)
+notices = open('THIRD_PARTY_NOTICES.md', encoding='utf-8').read()
+for text in ['`lopdf` 0.43', '`jpeg-encoder`', 'Independent JPEG Group', 'WHATWG', 'UNICODE LICENSE']:
+    assert text in notices, text
+print('npm pack --dry-run: los tres grupos y las licencias incluidos.')
 PY
 npm pack --json > "$temp_dir/tarball.json"
 tarball=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[0]["filename"])' "$temp_dir/tarball.json")

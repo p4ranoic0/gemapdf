@@ -3,6 +3,17 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.14.12 — 2026-12-26
+
+### Fixed
+
+- The `gema-wasm` npm package includes the `LICENSE-APACHE` and `LICENSE-MIT` files
+  it declares, and a `THIRD_PARTY_NOTICES.md` with the license text of every library
+  compiled into the WebAssembly files (#1).
+- The `gema-jpx` crate includes its license files.
+
+No code changes.
+
 ## 0.14.11 — 2026-12-26
 
 ### Added

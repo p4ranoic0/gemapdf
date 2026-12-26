@@ -44,7 +44,7 @@ short_head=$(git rev-parse --short HEAD)
 tag="v$version"
 wasm_tag="wasm-v$version"
 pkg="$root/crates/gema-wasm/pkg"
-files=(gema_wasm_bg.wasm gema_wasm.js gema_wasm.d.ts gema_wasm_bg.wasm.d.ts package.json README.md compress edit)
+files=(gema_wasm_bg.wasm gema_wasm.js gema_wasm.d.ts gema_wasm_bg.wasm.d.ts package.json README.md LICENSE-APACHE LICENSE-MIT THIRD_PARTY_NOTICES.md compress edit)
 if "$publish"; then
   printf 'Publicación de GemaPDF %s desde %s\n' "$version" "$head"
 else

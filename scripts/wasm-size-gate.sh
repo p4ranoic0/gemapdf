@@ -137,10 +137,14 @@
 #             techos subidos por decisión de HG (2026-12-26): herramienta «Proteger PDF» y
 #             corrección de páginas en blanco. Medido en macOS desde un worktree.
 #
+#   0.14.12   sin cambios de código: sólo versión y licencias del paquete  2057143  +13  796348 -48
+#             compress: 1539667 (+2); edit: 1155886 (igual). Los bytes son de la sección de datos.
+#             techos subidos por decisión de HG (2026-12-26). Medido en macOS.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-2057130}"
+CEILING="${1:-2057143}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 for variant in full compress edit; do
@@ -152,7 +156,7 @@ for variant in full compress edit; do
       build_args=(--target web)
       ;;
     compress)
-      ceiling=1539665
+      ceiling=1539667
       out_dir=pkg-compress
       out_name=gema_wasm_compress
       build_args=(--target web -- --no-default-features --features compress)

@@ -18,11 +18,13 @@ mkdir -p "$destination/compress" "$destination/edit"
 for file in "${files[@]}"; do cp "$wasm_root/pkg/$file" "$destination/$file"; done
 cp "$wasm_root/pkg-compress/"* "$destination/compress/"
 cp "$wasm_root/pkg-edit/"* "$destination/edit/"
+cp "$wasm_root/LICENSE-APACHE" "$wasm_root/LICENSE-MIT" "$destination/"
+python3 "$(dirname "$0")/third-party-notices.py" > "$destination/THIRD_PARTY_NOTICES.md"
 python3 - "$destination/package.json" <<'PY'
 import json, pathlib, sys
 path = pathlib.Path(sys.argv[1])
 package = json.loads(path.read_text())
-package['files'] += ['compress/', 'edit/']
+package['files'] += ['THIRD_PARTY_NOTICES.md', 'compress/', 'edit/']
 package['exports'] = {
     '.': {'types': './gema_wasm.d.ts', 'default': './gema_wasm.js'},
     './compress': {'types': './compress/gema_wasm_compress.d.ts', 'default': './compress/gema_wasm_compress.js'},
