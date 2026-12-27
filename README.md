@@ -29,29 +29,103 @@ anywhere in the tree.
 Visible signatures and stamps stay visible after compressing. Compression and each
 of those edits returns a report of what changed and what did not.
 
-## Quick start
+## Pick your starting point
 
-### Browser
+| I want to… | Use | You need |
+|---|---|---|
+| Just shrink or edit a PDF | [The free web tools](https://henrrygarcia.com/herramientas/) (in Spanish) | Nothing |
+| Add PDF features to a web page | [`gema-wasm`](#in-a-web-page) | A browser |
+| Compress files from a terminal or script | [`gema-cli`](#in-the-terminal) | [Rust](https://rustup.rs) to install it |
+| Call it from a Rust program | [`gema-compress`, `gema-edit`](#in-rust) | Rust |
+
+## In a web page
+
+### Try it in one minute
+
+Save this as `compress.html` and open it in your browser. There is nothing to
+install, and the PDF stays on your computer.
+
+```html
+<!DOCTYPE html>
+<meta charset="utf-8">
+<input type="file" id="pdf" accept="application/pdf">
+<p id="status">Choose a PDF</p>
+
+<script type="module">
+  import init, { compress_with_report } from "https://cdn.jsdelivr.net/gh/p4ranoic0/gemapdf@wasm-v0.14.12/gema_wasm.js";
+
+  const ready = init(); // downloads the engine once
+  const status = document.getElementById("status");
+
+  document.getElementById("pdf").onchange = async (event) => {
+    try {
+      const file = event.target.files[0];
+      status.textContent = "Compressing…";
+      await ready;
+
+      const input = new Uint8Array(await file.arrayBuffer());
+      const { output } = compress_with_report(input, "ebook", null, null);
+
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([output], { type: "application/pdf" }));
+      link.download = "compressed.pdf";
+      link.textContent = `Download: ${input.length} → ${output.length} bytes`;
+      status.replaceChildren(link);
+    } catch (error) {
+      status.textContent = `Could not compress it: ${error}`;
+    }
+  };
+</script>
+```
+
+### In a project with a bundler
 
 ```sh
 npm install github:p4ranoic0/gemapdf#wasm-v0.14.12
 ```
 
+Then import from `"gema-wasm"` instead of the URL above. If you only need one
+half, `"gema-wasm/compress"` and `"gema-wasm/edit"` are smaller. Calls block the
+thread while they run, so use a Web Worker for large files.
+
+### Common tasks
+
+Every call takes the PDF as a `Uint8Array` (`input`). Call `await init()` once
+before the first one. **Page numbers start at 0**, and positions are in PDF
+points (72 per inch) measured from the **bottom left** corner of the page.
+
 ```js
-import init, { compress_with_report } from "gema-wasm";
+// Make it smaller: "screen" (smallest) | "ebook" (balanced) | "printer" (best quality)
+const small = compress(input, "ebook");
 
-await init(); // loads the .wasm module
+// Keep page 3, turned 90° clockwise, then page 1. The rest are dropped.
+const pages = arrange_pages(input, [{ source: 2, rotate: "r90" }, { source: 0 }]).output;
 
-const input = new Uint8Array(await file.arrayBuffer());
-const { output, report } = compress_with_report(input, "ebook", null, null);
+// Change a text that is already in the PDF
+const area = { id: "date", page: 0, x: 50, y: 700, width: 200, height: 20 };
+const changed = replace_text_glyphs(input, [{ region: area, new_text: "2027" }]);
+// changed.output is the PDF; changed.report says if it was replaced, or why not
 
-console.log(`${input.length} -> ${output.length} bytes`, report.warnings);
+// Remove text for good. Check every page: "needs_raster" means it was NOT redacted.
+const redacted = redact_text_regions(input, [area]);
+const failed = redacted.pages.filter((page) => page.status !== "redacted");
+
+// Delete the first image in the document
+const [image] = list_images(input);
+const noImage = edit_images(input, [
+  { page: image.page, index: image.index, expected: image.rect, target: null },
+]).output;
+
+// Add a password (AES-256), or remove one you know
+const locked = encrypt(input, "correct horse");
+const unlocked = decrypt(locked, "correct horse");
 ```
 
-Only need one half? `gema-wasm/compress` and `gema-wasm/edit` are smaller
-bundles. Run it in a Web Worker: the calls are synchronous.
+Replacing text reuses the letters the PDF's own font already has, so some
+replacements are refused. Always read the report before you save the result. All the
+options are in the [reference](docs/REFERENCE.md#webassembly).
 
-### Command line
+## In the terminal
 
 ```sh
 cargo install gema-cli
@@ -62,7 +136,7 @@ gema compress in.pdf out.pdf --signatures strict   # leave signed PDFs untouched
 gema analyze in.pdf                                # look before you compress
 ```
 
-### Rust
+## In Rust
 
 ```sh
 cargo add gema-compress   # compression
