@@ -52,7 +52,7 @@ install, and the PDF stays on your computer.
 <p id="status">Choose a PDF</p>
 
 <script type="module">
-  import init, { compress_with_report } from "https://cdn.jsdelivr.net/gh/p4ranoic0/gemapdf@wasm-v0.14.13/gema_wasm.js";
+  import init, { compress_with_report } from "https://cdn.jsdelivr.net/gh/p4ranoic0/gemapdf@wasm-v0.14.14/gema_wasm.js";
 
   const ready = init(); // downloads the engine once
   const status = document.getElementById("status");
@@ -81,7 +81,7 @@ install, and the PDF stays on your computer.
 ### In a project with a bundler
 
 ```sh
-npm install github:p4ranoic0/gemapdf#wasm-v0.14.13
+npm install github:p4ranoic0/gemapdf#wasm-v0.14.14
 ```
 
 Then import from `"gema-wasm"` instead of the URL above. If you only need one
@@ -193,9 +193,9 @@ and [`edit.rs`](crates/gema-edit/examples/edit.rs).
 Most PDF compression on the web wraps Ghostscript, on a server or compiled to
 WebAssembly. That means an AGPL-3.0 dependency and a large download.
 
-- **WASM bundle size:** 2.10 MB (2,205,397 bytes), or 0.81 MB with `gzip -9`
-  (854,284 bytes), for everything above. Published `ghostscript-wasm` builds are
-  around 14 MB. Ours is measured on the artifact tagged `wasm-v0.14.13`; theirs
+- **WASM bundle size:** 2.14 MB (2,243,921 bytes), or 0.83 MB with `gzip -9`
+  (870,614 bytes), for everything above. Published `ghostscript-wasm` builds are
+  around 14 MB. Ours is measured on the artifact tagged `wasm-v0.14.14`; theirs
   is the published figure, not our own measurement. MB here means MiB.
 - **License:** MIT OR Apache-2.0, with permissive dependencies only, checked by
   `cargo-deny`. You can ship it inside a closed-source product.
@@ -237,7 +237,9 @@ not render pages.
 GemaPDF is free. If it saves you work, you can help keep it going:
 
 - [Ko-fi](https://ko-fi.com/hgarcia): one-time or monthly. Write "GemaPDF" in your message.
-- Yape (from Peru): [scan the QR code](docs/donate/yape.png).
+- Yape (from Peru): scan this code.
+
+<img src="https://raw.githubusercontent.com/p4ranoic0/gemapdf/main/docs/donate/yape.png" alt="Yape QR code to support GemaPDF" width="300">
 
 **Need help adding it to your product?** I advise on integrating GemaPDF: browser,
 server or custom PDF workflows. [Get in touch](https://henrrygarcia.com/#contacto).
