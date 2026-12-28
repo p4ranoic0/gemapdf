@@ -47,8 +47,8 @@ published so far were measured on a private corpus of real documents and are
 historical, not a statement about the current release: v1 (2026-06-29, 31 PDFs)
 gave 3.7-8.1% reduction, and v2.0 (2026-07-05, 37 PDFs, `ebook`) a global
 output/input ratio of 64.7%; see [`docs/USAGE-ANALYSIS.md`](USAGE-ANALYSIS.md)
-and [`docs/USAGE-ANALYSIS-v2.md`](USAGE-ANALYSIS-v2.md). *Public benchmark
-pending:* it will be run on public-domain PDFs so that anyone can reproduce it.
+and [`docs/USAGE-ANALYSIS-v2.md`](USAGE-ANALYSIS-v2.md). For figures anyone can
+reproduce, see the [public benchmark](BENCHMARK.md).
 
 - **Visible signature preservation:** `SignaturePolicy::Flatten` is the product
   default. It embeds visible signatures and seals into page content so they

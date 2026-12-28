@@ -207,7 +207,8 @@ not render pages.
 ## Know before you use it
 
 - **How much you save depends on the file.** High-resolution scans shrink a lot,
-  text-only PDFs hardly at all. There is no public benchmark yet.
+  text-only PDFs hardly at all. The [public benchmark](docs/BENCHMARK.md) against
+  Ghostscript shows where GemaPDF wins and where it loses.
 - **Compressing a signed PDF breaks the digital signature** by default, although
   its image stays visible. Use the `strict` signature policy to leave signed
   files byte for byte unchanged.
@@ -230,6 +231,16 @@ not render pages.
 | [`gema-wasm`](crates/gema-wasm) | JavaScript bindings for all of the above. |
 
 `gema-core` is the old name of `gema-compress` and gets no updates.
+
+## Support and consulting
+
+GemaPDF is free. If it saves you work, you can help keep it going:
+
+- [Ko-fi](https://ko-fi.com/hgarcia): one-time or monthly. Write "GemaPDF" in your message.
+- Yape (from Peru): [scan the QR code](docs/donate/yape.png).
+
+**Need help adding it to your product?** I advise on integrating GemaPDF: browser,
+server or custom PDF workflows. [Get in touch](https://henrrygarcia.com/#contacto).
 
 ## Contributing
 

@@ -3,6 +3,17 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- Error messages, warnings and the `gema` command's help and output are in English.
+  Match on error variants and `warnings[].kind`, not on the text.
+
+### Added
+
+- A [public benchmark](docs/BENCHMARK.md) against Ghostscript, with its script.
+
 ## 0.14.12 — 2026-12-26
 
 ### Fixed
