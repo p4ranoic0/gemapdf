@@ -15,6 +15,8 @@ pub(crate) struct Invocation {
     pub name: Option<Vec<u8>>,
     pub ctm: Affine,
     pub(super) clip: ImageClip,
+    /// Diccionario y datos, sin `EI`, si la imagen es inline.
+    pub inline: Option<(Dictionary, Range<usize>)>,
 }
 
 pub(crate) struct Parsed {
@@ -175,7 +177,7 @@ fn inline_end(
     dict: &Dictionary,
     opts: &EditOptions,
     meter: &mut BudgetMeter,
-) -> Result<usize, Failure> {
+) -> Result<(usize, usize), Failure> {
     let filter = dict_value(dict, b"F", b"Filter");
     let filter = match filter {
         Some(Object::Array(items)) if items.len() == 1 => items.first(),
@@ -276,7 +278,7 @@ fn inline_end(
     {
         return Err(Failure::Content);
     }
-    Ok(ei + 2)
+    Ok((end, ei + 2))
 }
 
 pub(crate) fn parse(
@@ -335,12 +337,15 @@ pub(crate) fn parse(
                     } else {
                         1
                     };
-                    i = inline_end(data, end + separator, dict, opts, meter)?;
+                    let from = end + separator;
+                    let (to, after) = inline_end(data, from, dict, opts, meter)?;
+                    i = after;
                     invocations.push(Invocation {
                         span: start..i,
                         name: None,
                         ctm,
                         clip: ImageClip::Unclipped,
+                        inline: Some((dict.clone(), from..to)),
                     });
                     clips.image();
                     break;
@@ -403,6 +408,7 @@ pub(crate) fn parse(
                     name: Some(name),
                     ctm,
                     clip: ImageClip::Unclipped,
+                    inline: None,
                 });
                 clips.image();
             }

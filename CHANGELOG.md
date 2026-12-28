@@ -3,16 +3,53 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.14.13 — 2026-12-27
 
 ### Changed
 
 - Error messages, warnings and the `gema` command's help and output are in English.
   Match on error variants and `warnings[].kind`, not on the text.
+- `redact_text_regions` accepts more pages without rasterizing them:
+  - Fills and strokes may touch a region when every edge surrounds it, or crosses
+    it from side to side and stays visible at least 4 pt beyond both ends, such as
+    cell backgrounds and table lines. Edges that end, bend or curve inside, dashes, patterns, and
+    shapes that come from a clip still return `needs_raster`.
+  - Form XObjects without text are inspected and accepted when all their content,
+    including anything clipped by `/BBox`, stays away from the regions.
+  - Inline images away from the regions keep their exact data, with a rebuilt
+    dictionary. Only uncompressed and Flate images in device color spaces qualify.
+  - Images may not cover the 4 pt where a crossing line sticks out.
+  - Spaces next to a region are removed with it when `/ToUnicode` maps them to a
+    space, instead of rejecting the page.
+  - Inline `BDC` properties keep only `MCID`, `Type` and `Subtype`; alternative
+    text stored in `/Properties` still returns `needs_raster`.
+  - `ExtGState` accepts `AIS`, `TK`, and the names `Identity` and `Default` for
+    transfer functions, halftones, black generation and undercolor removal.
+- When the document runs out of inspection budget while being sanitized,
+  `redact_text_regions` returns `needs_raster` for its pages instead of an error.
+- `redact_text_regions` rebuilds the dictionary of each redacted page, its resources
+  and its forms from what is needed to paint: known keys, only the resources in use,
+  new resource names, standard marked-content tags (others become `Span`) and
+  `/ToUnicode` maps written from scratch. What it cannot rebuild returns
+  `needs_raster` with the new reason `resource_data`. Page actions, article beads and
+  transitions are dropped. Font programs, ICC profiles and image data are not opened.
 
 ### Added
 
 - A [public benchmark](docs/BENCHMARK.md) against Ghostscript, with its script.
+
+### Fixed
+
+- `redact_text_regions` could return `redacted` while a copy of the text stayed in
+  the name of an `MP`, `BMC` or `BDC` tag, in unused page resources, in resource
+  names, or in unknown keys of the page, font, image and structure dictionaries.
+- `redact_text_regions` could return `redacted` while a copy of the text stayed in
+  the properties of a `BDC` under a key other than `ActualText`, `Alt` or `E`, such
+  as `/Contents` of an artifact.
+
+Redaction covers the page only. Text repeated elsewhere in the document (annotations
+outside the region, named destinations, page labels, JavaScript, structure IDs) stays,
+as in earlier versions.
 
 ## 0.14.12 — 2026-12-26
 

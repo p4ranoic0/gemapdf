@@ -6,13 +6,19 @@ use lopdf::{content::Content, dictionary, Dictionary, Document, Object, ObjectId
 use crate::images::{geometry::Affine, parser, Failure};
 use crate::inspect::{Inspector, ResidualRisk};
 use crate::options::BudgetMeter;
-use crate::stream_read::{read_page_content_bounded, StreamReadError};
+use crate::stream_read::{read_bounded, read_page_content_bounded, StreamReadError};
+use crate::text_geometry::{PageText, UnsupportedReason};
 use crate::text_removal::{hide_removed_widths, is_referenced, remove_text_glyphs_inner};
 use crate::{EditError, EditOptions, LimitKind, RemovalStatus, TextRegion};
 
 mod graphics;
+mod inline;
+mod outline;
+mod rebuild;
 mod sanitize;
 use graphics::ColorSpace;
+use outline::{Outline, Paint, Painted};
+use rebuild::{Rebuilder, Rebuilt};
 
 /// Resultado de la censura de las páginas solicitadas.
 #[derive(Debug, Clone)]
@@ -50,12 +56,34 @@ pub enum PageRedactionStatus {
 /// Censura texto únicamente donde se puede demostrar que no hay otra pintura.
 ///
 /// Usa los límites predeterminados. Si se censura al menos una página, elimina
-/// Info del trailer, Metadata del catálogo, Metadata/PieceInfo/Thumb de las páginas
-/// censuradas y ActualText/Alt/E/T de los StructElem asociados o ambiguos,
-/// conservando el árbol. Elimina también los objetos que queden huérfanos.
-/// BDC con texto alternativo, adjuntos/AF, marcadores, valores de formulario/XFA
-/// y datos ilegibles o cíclicos exigen NeedsRaster. Si ninguna página se acepta,
-/// devuelve los bytes originales sin sanear.
+/// Info del trailer, Metadata del catálogo y, de los StructElem asociados o ambiguos,
+/// lo que no sea estructura (ActualText, Alt, E, T, atributos de texto), conservando
+/// el árbol. El diccionario de cada página censurada, sus recursos y sus Form se
+/// reconstruyen sólo con lo que se usa para pintar: claves conocidas, nombres nuevos,
+/// etiquetas de contenido marcado estándar (las demás pasan a Span) y sin comentarios. Elimina también los objetos que queden huérfanos.
+/// Las propiedades en línea de los BDC quedan sólo con MCID, Type y Subtype; si el
+/// texto alternativo está en `/Properties` se exige NeedsRaster. También lo exigen
+/// adjuntos/AF, marcadores, valores de formulario/XFA (incluidas las firmas) y
+/// datos ilegibles o cíclicos. Si ninguna página se acepta, devuelve los bytes
+/// originales sin sanear.
+///
+/// Un trazo o relleno puede tocar la región si todos sus bordes la rodean, o la
+/// cruzan de lado a lado, asoman al menos 4 pt por ambos extremos y nada esconde
+/// ese tramo: un fondo de celda o una línea de tabla. Si algo termina, dobla o se curva dentro,
+/// NeedsRaster. Un Form XObject se acepta sin texto, sin claves ajenas a su dibujo
+/// y con todo su contenido, también lo que recorta su BBox, fuera de la región.
+/// Las imágenes, XObject o inline, deben quedar fuera y no tapar esos 4 pt.
+///
+/// No se abre el interior de imágenes, perfiles ICC ni programas de fuente, y
+/// se conservan los nombres de fuente, de glifo y de tipo de estructura.
+///
+/// Sólo se censura la página. Se conserva, y puede repetir el texto, lo que está en
+/// otra parte del documento: otras páginas, anotaciones fuera de la región (también
+/// sus comentarios), destinos con nombre, etiquetas de página, capas, acciones y
+/// JavaScript del catálogo, y los identificadores, clases e idioma de la estructura.
+///
+/// Un espacio vecino cuya caja de tinta toca la región se borra con ella si su
+/// `/ToUnicode` dice que es un espacio.
 ///
 /// La tinta usa el ancho sin Tc/Tw y ascenso/descenso de la fuente (o una
 /// envolvente conservadora), transformados a la orientación real. No se añade
@@ -78,7 +106,8 @@ pub fn redact_text_regions(
 ///
 /// Cada página es atómica: ante cualquier riesgo o inspección incompleta se
 /// conservan sus streams y recursos originales. El saneamiento global se aplica
-/// sólo si alguna página se censura; no cambia la pintura de las demás páginas.
+/// sólo si alguna página se censura; no cambia la pintura de las demás páginas,
+/// aunque las fuentes, imágenes y Form que compartan quedan reconstruidos.
 pub fn redact_text_regions_with(
     input: &[u8],
     regions: &[TextRegion],
@@ -97,8 +126,17 @@ pub fn redact_text_regions_with(
         });
     }
     let mut meter = BudgetMeter::new(&opts.budget);
-    let removal = remove_text_glyphs_inner(input, regions, opts, &mut meter)?;
     let mut original = crate::decrypt::load(input)?;
+    let prepared = if original.is_encrypted() {
+        None
+    } else {
+        inline::prepare(&original, regions, opts)?
+    };
+    let (source, inline_images) = match &prepared {
+        Some((bytes, images)) => (bytes.as_slice(), Some(images)),
+        None => (input, None),
+    };
+    let removal = remove_text_glyphs_inner(source, regions, opts, &mut meter, true)?;
     let candidate =
         Document::load_mem(&removal.output).map_err(|e| EditError::Parse(e.to_string()))?;
     let page_ids = original.get_pages();
@@ -106,6 +144,7 @@ pub fn redact_text_regions_with(
     let requested: BTreeSet<_> = regions.iter().map(|r| r.page).collect();
     let mut pages = Vec::new();
     let mut updates = Vec::new();
+    let mut rebuilt = Rebuilt::default();
     for page in requested {
         let mut reasons = Vec::new();
         if regions.iter().filter(|r| r.page == page).any(|r| {
@@ -122,7 +161,15 @@ pub fn redact_text_regions_with(
                 _ => reasons.push("text_not_removed".into()),
             }
         }
-        for risk in removal.residual_risks.iter().filter(|r| r.page() == page) {
+        // Form y ActualText los decide inspect_page: revisa los primeros por
+        // dentro y sólo rechaza el texto alternativo que no se puede retirar.
+        for risk in removal.residual_risks.iter().filter(|r| {
+            r.page() == page
+                && !matches!(
+                    r,
+                    ResidualRisk::FormXObject { .. } | ResidualRisk::ActualText { .. }
+                )
+        }) {
             reasons.push(format!("residual_risk:{}", risk.kind()));
         }
         if removal
@@ -163,8 +210,9 @@ pub fn redact_text_regions_with(
                     &mut meter,
                 )
                 .map_err(read_error)?;
-                let content =
+                let mut content =
                     Content::decode(&bytes).map_err(|e| EditError::Parse(e.to_string()))?;
+                strip_alternative_text(&mut content);
                 let surviving = crate::text_geometry::interpret_content(
                     &candidate,
                     candidate_ids[&(page + 1)],
@@ -172,7 +220,7 @@ pub fn redact_text_regions_with(
                 )
                 .map_err(|e| EditError::Parse(e.to_string()))?;
                 let selected: Vec<_> = regions.iter().filter(|r| r.page == page).collect();
-                if !surviving.unsupported.is_empty()
+                if unmeasured(&surviving)
                     || surviving.glyphs.iter().any(|g| {
                         g.has_ink
                             && (g.ink_bounds.iter().any(|n| !n.is_finite())
@@ -181,7 +229,7 @@ pub fn redact_text_regions_with(
                 {
                     reasons.push("surviving_text_in_region".into());
                 } else {
-                    let hidden = hide_removed_widths(content)
+                    let mut hidden = hide_removed_widths(content)
                         .ok_or_else(|| EditError::Parse("invalid text operands".into()))?;
                     let checked = crate::text_geometry::interpret_content(
                         &candidate,
@@ -198,7 +246,7 @@ pub fn redact_text_regions_with(
                                 .and_then(|a| a.last())
                                 .and_then(graphics::number)
                                 .is_some()
-                    }) || checked.unsupported != surviving.unsupported
+                    }) || unmeasured(&checked)
                         || checked.glyphs.iter().any(|g| {
                             g.has_ink
                                 && (g.ink_bounds.iter().any(|n| !n.is_finite())
@@ -216,10 +264,12 @@ pub fn redact_text_regions_with(
                             })
                     {
                         reasons.push("width_rewrite_verification".into());
-                    } else {
-                        let bytes = hidden
-                            .encode()
-                            .map_err(|e| EditError::Parse(e.to_string()))?;
+                    } else if let Some((dict, fresh)) =
+                        rebuild_page(&original, page_id, &mut hidden, opts, &mut meter, &rebuilt)
+                    {
+                        rebuilt.merge(fresh);
+                        let images = inline_images.and_then(|all| all.get(&page));
+                        let bytes = inline::encode(hidden, images.map_or(&[], Vec::as_slice))?;
                         let mut wrapped = b"q\n".to_vec();
                         wrapped.extend(bytes);
                         // El path no pertenece al estado gráfico; n lo descarta antes de cubrir.
@@ -230,7 +280,9 @@ pub fn redact_text_regions_with(
                                     .as_bytes(),
                             );
                         }
-                        updates.push((page_id, old, wrapped));
+                        updates.push((page_id, old, dict, wrapped));
+                    } else {
+                        reasons.push("resource_data".into());
                     }
                 }
             }
@@ -255,26 +307,97 @@ pub fn redact_text_regions_with(
             pages,
         });
     }
-    let sanitized_pages = updates.iter().map(|(id, _, _)| *id).collect();
-    sanitize::document(&mut original, &sanitized_pages, &mut meter)?;
-    for (page_id, old, bytes) in updates {
+    let sanitized_pages = updates.iter().map(|(id, ..)| *id).collect();
+    match sanitize::document(&mut original, &sanitized_pages, &mut meter) {
+        // Sin presupuesto para sanear no se certifica nada, pero el llamador
+        // conserva la salida segura: rasterizar.
+        Err(EditError::LimitExceeded(_)) => {
+            for page in pages.iter_mut().filter(|p| p.reasons.is_empty()) {
+                page.status = PageRedactionStatus::NeedsRaster;
+                page.reasons.push("inspection_incomplete".into());
+            }
+            return Ok(RedactResult {
+                output: input.to_vec(),
+                pages,
+            });
+        }
+        other => other?,
+    }
+    rebuilt.apply(&mut original);
+    for (page_id, old, mut dict, bytes) in updates {
         let stream = original.add_object(Stream::new(dictionary! {}, bytes));
-        original
-            .get_dictionary_mut(page_id)
-            .map_err(|e| EditError::Parse(e.to_string()))?
-            .set("Contents", stream);
+        dict.set("Contents", stream);
+        original.objects.insert(page_id, dict.into());
         for id in old {
             if !is_referenced(&original, id) {
                 original.objects.remove(&id);
             }
         }
     }
+    drop_unused_inherited_resources(&mut original);
     let mut output = Vec::new();
     original.prune_objects();
     original
         .save_to(&mut output)
         .map_err(|e| EditError::Io(e.to_string()))?;
     Ok(RedactResult { output, pages })
+}
+
+fn rebuild_page(
+    doc: &Document,
+    id: ObjectId,
+    content: &mut Content,
+    opts: &EditOptions,
+    meter: &mut BudgetMeter,
+    done: &Rebuilt,
+) -> Option<(Dictionary, Rebuilt)> {
+    // La inspección ya recorrió estos padres sin encontrar ciclos.
+    let page = doc.get_dictionary(id).ok()?;
+    let mut node = page;
+    let resources = loop {
+        if let Ok(value) = node.get(b"Resources") {
+            break Some(doc.dereference(value).ok()?.1.as_dict().ok()?);
+        }
+        match node.get(b"Parent") {
+            Ok(parent) => node = doc.dereference(parent).ok()?.1.as_dict().ok()?,
+            Err(_) => break None,
+        }
+    };
+    let mut rebuilder = Rebuilder {
+        doc,
+        opts,
+        meter,
+        done,
+        fresh: Rebuilt::default(),
+        open: Vec::new(),
+    };
+    let dict = rebuilder.page(page, resources, content)?;
+    Some((dict, rebuilder.fresh))
+}
+
+/// Las páginas censuradas ya tienen recursos propios. Si ninguna otra los hereda,
+/// los del árbol sobran y podrían guardar una copia.
+fn drop_unused_inherited_resources(doc: &mut Document) {
+    let pages: BTreeSet<_> = doc.get_pages().into_values().collect();
+    let own = |id: &ObjectId| doc.get_dictionary(*id).is_ok_and(|p| p.has(b"Resources"));
+    if !pages.iter().all(own) {
+        return;
+    }
+    let mut parents: Vec<ObjectId> = pages.into_iter().collect();
+    let mut seen = BTreeSet::new();
+    while let Some(id) = parents.pop() {
+        let Ok(node) = doc.get_dictionary_mut(id) else {
+            continue;
+        };
+        if node.has_type(b"Pages") {
+            node.remove(b"Resources");
+        }
+        if let Ok(parent) = node.get(b"Parent").and_then(Object::as_reference) {
+            if seen.insert(parent) {
+                parents.push(parent);
+            }
+        }
+    }
 }
 
 fn read_error(error: StreamReadError) -> EditError {
@@ -284,13 +407,54 @@ fn read_error(error: StreamReadError) -> EditError {
     }
 }
 
+/// Deja el contenido marcado sin texto alternativo ni otra clave o etiqueta que
+/// pueda guardar una copia (`/Contents` de un artefacto, dicts anidados).
+fn strip_alternative_text(content: &mut Content) {
+    rebuild::neutral_marks(content);
+    for op in &mut content.operations {
+        if op.operator != "BDC" {
+            continue;
+        }
+        if let Some(Object::Dictionary(properties)) = op.operands.get_mut(1) {
+            *properties = plain_properties(properties);
+        }
+    }
+}
+
+/// MCID, y Type y Subtype si son los de un artefacto.
+fn plain_properties(properties: &Dictionary) -> Dictionary {
+    let mut kept = Dictionary::new();
+    if let Ok(value @ Object::Integer(_)) = properties.get(b"MCID") {
+        kept.set("MCID", value.clone());
+    }
+    for key in ["Type", "Subtype"] {
+        if let Ok(Object::Name(name)) = properties.get(key.as_bytes()) {
+            if matches!(
+                &name[..],
+                b"Pagination"
+                    | b"Layout"
+                    | b"Page"
+                    | b"Background"
+                    | b"Header"
+                    | b"Footer"
+                    | b"Watermark"
+            ) {
+                kept.set(key, Object::Name(name.clone()));
+            }
+        }
+    }
+    kept
+}
+
+/// Texto sin medir en la propia página; los Form se inspeccionan aparte.
+fn unmeasured(text: &PageText) -> bool {
+    text.unsupported
+        .iter()
+        .any(|u| !matches!(u.reason, UnsupportedReason::FormXObject { .. }))
+}
+
 fn touches(bounds: [f64; 4], regions: &[&TextRegion], margin: f64) -> bool {
-    regions.iter().any(|r| {
-        bounds[0] <= r.x + r.width + margin
-            && bounds[2] >= r.x - margin
-            && bounds[1] <= r.y + r.height + margin
-            && bounds[3] >= r.y - margin
-    })
+    regions.iter().any(|r| r.touches(bounds, margin))
 }
 
 fn inspect_page(
@@ -368,13 +532,13 @@ fn inspect_page(
     );
     for invocation in &parsed.invocations {
         let Some(name) = &invocation.name else {
-            reasons.push("inline_image".into());
-            continue;
+            continue; // set_aside las comprueba juntas
         };
         match inspector.resource(resources, b"XObject", name, page) {
             Some(Object::Stream(stream)) => {
                 match stream.dict.get(b"Subtype").and_then(Object::as_name) {
-                    Ok(b"Form") => reasons.push("form_xobject".into()),
+                    // inspect_paths lo revisa con el estado gráfico del momento.
+                    Ok(b"Form") => {}
                     Ok(b"Image") => {
                         let b = invocation.ctm.bounds();
                         if touches([b.x, b.y, b.x + b.width, b.y + b.height], &selected, 1.) {
@@ -387,10 +551,39 @@ fn inspect_page(
             _ => reasons.push("inspection_incomplete".into()),
         }
     }
-    // Inline no se reescribe: incluso fuera de la región el borrador la rechaza.
-    if parsed.invocations.iter().all(|i| i.name.is_some()) {
-        match Content::decode(&raw) {
-            Ok(content) => {
+    let readable = if parsed.invocations.iter().all(|i| i.name.is_some()) {
+        Some(raw)
+    } else {
+        inline::set_aside(&raw, &parsed, &selected).map(|(content, _)| content)
+    };
+    if let Some(readable) = readable {
+        match Content::decode(&readable) {
+            Ok(mut content) => {
+                // Lo que quede tras retirar el texto en línea está en /Properties,
+                // que otras páginas pueden compartir: eso sí se rechaza.
+                strip_alternative_text(&mut content);
+                inspector.inspect_marked_content(&content, resources, page);
+                // Todas, también las que no se usan: el diccionario puede seguir en
+                // el archivo por otra página.
+                if let Some(all) = resources.first().and_then(|r| r.get(b"Properties").ok()) {
+                    let plain = inspector.deref_dict(all, Some(page)).is_some_and(|all| {
+                        all.iter().all(|(_, value)| {
+                            inspector
+                                .deref_dict(value, Some(page))
+                                .is_some_and(|properties| {
+                                    properties.iter().all(|(_, v)| {
+                                        matches!(v, Object::Integer(_) | Object::Name(_))
+                                    }) || matches!(
+                                        properties.get(b"Type").and_then(Object::as_name),
+                                        Ok(b"OCG" | b"OCMD")
+                                    )
+                                })
+                        })
+                    });
+                    if !plain {
+                        reasons.push("residual_risk:actual_text".into());
+                    }
+                }
                 let geometry_known = crate::text_geometry::interpret_content(doc, id, &content)
                     .is_ok_and(|text| {
                         text.glyphs.iter().all(|g| {
@@ -442,21 +635,32 @@ fn inspect_page(
                         }
                     }
                 }
-                if inspect_paths(
-                    &content,
-                    &selected,
-                    reasons,
-                    &mut inspector,
-                    resources,
+                let scope = Scope {
+                    regions: &selected,
                     page,
-                )
-                .is_none()
-                {
+                    opts,
+                    depth: 0,
+                };
+                let checked =
+                    Graphics::initial(&mut inspector, resources, page).and_then(|state| {
+                        inspect_paths(
+                            &content,
+                            scope,
+                            reasons,
+                            &mut inspector,
+                            resources,
+                            state,
+                            &mut Painted::default(),
+                        )
+                    });
+                if checked.is_none() {
                     reasons.push("inspection_incomplete".into());
                 }
             }
             Err(_) => reasons.push("inspection_incomplete".into()),
         }
+    } else {
+        reasons.push("inline_image".into());
     }
     for risk in inspector.risks {
         reasons.push(match risk {
@@ -480,29 +684,149 @@ struct Graphics {
     fill: ColorSpace,
     stroke: ColorSpace,
     text_mode: i64,
+    dashed: bool,
+    /// Recorte vigente si es un rectángulo; `None` si tiene cualquier otra forma.
+    clip: Option<[f64; 4]>,
+}
+
+impl Graphics {
+    fn initial<'a>(
+        inspector: &mut Inspector<'a>,
+        resources: &[&'a Dictionary],
+        page: u32,
+    ) -> Option<Self> {
+        Some(Self {
+            ctm: Affine::IDENTITY,
+            width: 1.,
+            miter: 10.,
+            cap: 0,
+            join: 0,
+            fill: graphics::named_color(inspector, resources, page, b"DeviceGray", 0)?,
+            stroke: graphics::named_color(inspector, resources, page, b"DeviceGray", 0)?,
+            text_mode: 0,
+            dashed: false,
+            clip: Some(outline::UNBOUNDED),
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Scope<'r> {
+    regions: &'r [&'r TextRegion],
+    page: u32,
+    opts: &'r EditOptions,
+    /// 0 en la página; suma uno por cada Form anidado.
+    depth: usize,
+}
+
+const MAX_FORM_DEPTH: usize = 4;
+
+/// Acepta un Form sólo si no tiene texto ni nada que toque la región. No se
+/// apoya en que `/BBox` recorte: lo recortado sigue dentro del archivo.
+fn inspect_form<'a>(
+    stream: &'a Stream,
+    scope: Scope<'_>,
+    inspector: &mut Inspector<'a>,
+    mut state: Graphics,
+    painted: &mut Painted,
+) -> Option<()> {
+    let page = scope.page;
+    if scope.depth >= MAX_FORM_DEPTH {
+        return None;
+    }
+    // Lo demás puede cambiar qué se ve (OC, Ref, OPI). Lo aceptado se reconstruye.
+    let known: [&[u8]; 13] = [
+        b"Type",
+        b"Subtype",
+        b"FormType",
+        b"Name",
+        b"BBox",
+        b"Matrix",
+        b"Resources",
+        b"Group",
+        b"Length",
+        b"Filter",
+        b"DecodeParms",
+        b"StructParent",
+        b"StructParents",
+    ];
+    if stream.dict.iter().any(|(k, _)| !known.contains(&&k[..])) {
+        return None;
+    }
+    let mut numbers = |key: &[u8]| -> Option<Vec<f64>> {
+        let items = inspector.deref(stream.dict.get(key).ok()?, Some(page))?;
+        let items = items.as_array().ok()?;
+        items
+            .iter()
+            .map(|v| graphics::number(inspector.deref(v, Some(page))?))
+            .collect()
+    };
+    let bbox: [f64; 4] = numbers(b"BBox")?.try_into().ok()?;
+    if stream.dict.has(b"Matrix") {
+        state.ctm = Affine(numbers(b"Matrix")?.try_into().ok()?).mul(state.ctm);
+        if state.ctm.0.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+    }
+    let mut boundary = Outline::default();
+    boundary.rect(
+        [bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]],
+        state.ctm,
+    );
+    state.clip = boundary.clip(state.clip, scope.regions);
+    let resources = [inspector.deref_dict(stream.dict.get(b"Resources").ok()?, Some(page))?];
+    let cap = scope
+        .opts
+        .max_decompressed_bytes
+        .min(inspector.meter().remaining_bytes());
+    let doc = inspector.doc();
+    let raw = read_bounded(doc, stream, cap, inspector.meter()).ok()?;
+    inspector.meter().charge_bytes(raw.len()).ok()?;
+    // El tokenizador estricto rechaza lo que lopdf descartaría en silencio.
+    let parsed = parser::parse(&raw, scope.opts, inspector.meter()).ok()?;
+    if parsed.invocations.iter().any(|i| i.name.is_none()) {
+        return None;
+    }
+    let content = Content::decode(&raw).ok()?;
+    if content
+        .operations
+        .iter()
+        .any(|op| matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"" | "BDC"))
+    {
+        return None;
+    }
+    let mut reasons = Vec::new();
+    let scope = Scope {
+        depth: scope.depth + 1,
+        ..scope
+    };
+    inspect_paths(
+        &content,
+        scope,
+        &mut reasons,
+        inspector,
+        &resources,
+        state,
+        painted,
+    )?;
+    reasons.is_empty().then_some(())
 }
 
 // Caja conservadora de los puntos de control, transformados al construir el path.
 // Incluye el ancho de trazo y las uniones; ignorar el clip sólo produce rechazos.
 fn inspect_paths<'a>(
     content: &Content,
-    regions: &[&TextRegion],
+    scope: Scope<'_>,
     reasons: &mut Vec<String>,
     inspector: &mut Inspector<'a>,
     resources: &[&'a Dictionary],
-    page: u32,
+    mut state: Graphics,
+    painted: &mut Painted,
 ) -> Option<()> {
-    let mut state = Graphics {
-        ctm: Affine::IDENTITY,
-        width: 1.,
-        miter: 10.,
-        cap: 0,
-        join: 0,
-        fill: graphics::named_color(inspector, resources, page, b"DeviceGray", 0)?,
-        stroke: graphics::named_color(inspector, resources, page, b"DeviceGray", 0)?,
-        text_mode: 0,
-    };
+    let Scope { regions, page, .. } = scope;
     let mut stack = Vec::new();
+    let mut outline = Outline::default();
+    let mut clipping = false;
     let mut bounds: Option<[f64; 4]> = None;
     let mut in_text = false;
     let mut marked = 0usize;
@@ -525,6 +849,9 @@ fn inspect_paths<'a>(
             && matches!(state.text_mode, 1 | 2 | 5 | 6)
         {
             reasons.push("stroked_text".into());
+        }
+        if matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"") && state.text_mode >= 4 {
+            state.clip = None;
         }
         match op.operator.as_str() {
             "q" if v.is_empty() && !in_text => stack.push(state),
@@ -554,6 +881,18 @@ fn inspect_paths<'a>(
                     "re" | "v" | "y" => 4,
                     _ => 2,
                 })?;
+                match op.operator.as_str() {
+                    "m" => outline.start(state.ctm.point([n[0], n[1]])),
+                    "l" => outline.line(state.ctm.point([n[0], n[1]])),
+                    "re" => outline.rect([n[0], n[1], n[2], n[3]], state.ctm),
+                    _ => {
+                        let points: Vec<_> = n
+                            .chunks_exact(2)
+                            .map(|p| state.ctm.point([p[0], p[1]]))
+                            .collect();
+                        outline.curve(&points)
+                    }
+                }
                 let points = if op.operator == "re" {
                     vec![
                         [n[0], n[1]],
@@ -581,6 +920,8 @@ fn inspect_paths<'a>(
                 }
                 let stroke = !matches!(op.operator.as_str(), "f" | "F" | "f*");
                 let mut b = bounds;
+                let mut reach = [0.; 2];
+                let mut half = None;
                 if stroke {
                     let join = if state.join == 0 { state.miter } else { 1. };
                     let cap = if state.cap == 2 {
@@ -596,6 +937,8 @@ fn inspect_paths<'a>(
                     if !dx.is_finite() || !dy.is_finite() {
                         return None;
                     }
+                    reach = [dx, dy];
+                    half = Some([width / 2. * a.hypot(c), width / 2. * by.hypot(d)]);
                     if let Some(bounds) = &mut b {
                         bounds[0] -= dx;
                         bounds[2] += dx;
@@ -603,12 +946,37 @@ fn inspect_paths<'a>(
                         bounds[3] += dy;
                     }
                 }
-                if b.is_some_and(|b| touches(b, regions, 1.)) {
+                if matches!(op.operator.as_str(), "s" | "b" | "b*") {
+                    outline.close();
+                }
+                let fill = !matches!(op.operator.as_str(), "S" | "s");
+                let smooth = |used: bool, color| !used || !matches!(color, ColorSpace::Pattern(_));
+                let paint = Paint {
+                    clip: state.clip,
+                    fill,
+                    reach,
+                    half,
+                    plain: smooth(fill, state.fill)
+                        && smooth(stroke, state.stroke)
+                        && !(stroke && state.dashed),
+                };
+                let touching = b.is_some_and(|b| touches(b, regions, 1.));
+                if !painted.accept(&outline, regions, &paint, touching) {
                     reasons.push("path_in_region".into());
                 }
+                if std::mem::take(&mut clipping) {
+                    state.clip = outline.clip(state.clip, regions);
+                }
+                outline = Outline::default();
                 bounds = None;
             }
-            "n" if v.is_empty() => bounds = None,
+            "n" if v.is_empty() => {
+                if std::mem::take(&mut clipping) {
+                    state.clip = outline.clip(state.clip, regions);
+                }
+                outline = Outline::default();
+                bounds = None;
+            }
             "sh" => reasons.push("shading".into()),
             "BT" if v.is_empty() && !in_text => in_text = true,
             "ET" if v.is_empty() && in_text => in_text = false,
@@ -750,24 +1118,65 @@ fn inspect_paths<'a>(
                     }
                     positive |= value > 0.;
                 }
+                state.dashed = !pattern.is_empty();
                 if !positive || !v[1].as_float().ok()?.is_finite() || v[1].as_float().ok()? < 0. {
                     return None;
                 }
             }
-            "ri" | "MP" => {
+            "ri" => {
+                if v.len() != 1 {
+                    return None;
+                }
+                graphics::intent(&v[0])?;
+            }
+            "MP" => {
                 if v.len() != 1 {
                     return None;
                 }
                 v[0].as_name().ok()?;
+                let b = state.ctm.bounds();
+                if inline::is_mark(op)
+                    && !painted.image([b.x, b.y, b.x + b.width, b.y + b.height], regions)
+                {
+                    reasons.push("path_in_region".into());
+                }
             }
             "h" | "W" | "W*" => {
                 if !v.is_empty() {
                     return None;
                 }
+                if op.operator == "h" {
+                    outline.close();
+                } else {
+                    clipping = true;
+                }
             }
             "Do" => {
-                if in_text {
+                if in_text || v.len() != 1 {
                     return None;
+                }
+                let Object::Stream(stream) =
+                    inspector.resource(resources, b"XObject", v[0].as_name().ok()?, page)?
+                else {
+                    return None;
+                };
+                match stream.dict.get(b"Subtype").and_then(Object::as_name) {
+                    Ok(b"Form") => {
+                        if inspect_form(stream, scope, inspector, state, painted).is_none() {
+                            reasons.push("form_xobject".into());
+                            reasons.push("residual_risk:form_xobject".into());
+                        }
+                    }
+                    Ok(b"Image") => {
+                        let b = state.ctm.bounds();
+                        let b = [b.x, b.y, b.x + b.width, b.y + b.height];
+                        if touches(b, regions, 1.) {
+                            reasons.push("image_in_region".into());
+                        } else if !painted.image(b, regions) {
+                            reasons.push("path_in_region".into());
+                        }
+                    }
+                    _ => return None,
                 }
             }
             "BMC" | "BDC" => {

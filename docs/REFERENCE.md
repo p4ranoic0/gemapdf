@@ -138,7 +138,7 @@ wasm-pack build --target web --out-dir pkg-compress --out-name gema_wasm_compres
 wasm-pack build --target web --out-dir pkg-edit --out-name gema_wasm_edit -- --no-default-features --features edit
 ```
 
-Bundle sizes at 0.14.12 (raw / `gzip -9`): complete 2,057,143 / 796,348 bytes, compression only 1,539,667 / 610,959 bytes, editing only 1,155,886 / 453,644 bytes. Import the partial ones with `import init, { compress } from "gema-wasm/compress"` or `import init, { arrange_pages } from "gema-wasm/edit"` (npm package). The default `gema-wasm` import keeps the complete API; crate builds require at least one of the `compress` or `edit` features (both enabled by default).
+Bundle sizes at 0.14.13 (raw / `gzip -9`): complete 2,205,397 / 854,284 bytes, compression only 1,539,586 / 610,864 bytes, editing only 1,304,619 / 513,253 bytes. Import the partial ones with `import init, { compress } from "gema-wasm/compress"` or `import init, { arrange_pages } from "gema-wasm/edit"` (npm package). The default `gema-wasm` import keeps the complete API; crate builds require at least one of the `compress` or `edit` features (both enabled by default).
 
 **If you consume `gema-wasm` as a crate from crates.io and build for
 `wasm32-unknown-unknown`, you must set this rustflag yourself**, in your own
@@ -185,6 +185,8 @@ what may survive elsewhere in the file.
 `{ output, pages }`. Each page is all or nothing: `redacted`, or `needs_raster`
 when something under the region is not text it can remove safely. Pages marked
 `needs_raster` come back untouched, so the caller has to rasterize them.
+Redaction covers the page only: text repeated in annotations outside the region,
+named destinations, page labels, JavaScript or structure IDs stays in the file.
 
 `list_images(input)` and `edit_images(input, edits)` move, resize or delete
 images already drawn on a page without re-encoding them. The bytes of a deleted

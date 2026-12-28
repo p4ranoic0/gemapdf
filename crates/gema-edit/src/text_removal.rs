@@ -20,14 +20,16 @@ use crate::error::{EditError, LimitKind};
 use crate::inspect::{GapReason, InspectionGap, Inspector, ResidualRisk};
 use crate::options::{BudgetMeter, EditOptions};
 use crate::signature::SignatureIndicators;
-use crate::stream_read::{read_page_content_bounded, StreamReadError};
-use crate::text_geometry::{interpret_content, Glyph, PageText};
+use crate::stream_read::{read_page_content_bounded, read_stream_bounded, StreamReadError};
+use crate::text_geometry::{interpret_content, Glyph, PageText, UnsupportedReason};
 
 /// Tolerancia de posición al verificar que los glifos no borrados siguen en su
 /// sitio (puntos PDF). El intérprete trabaja con matrices `f32`.
 const POSITION_TOLERANCE: f64 = 0.01;
 /// Tolerancia para considerar que una caja de página empieza en el origen.
 const BOX_TOLERANCE: f64 = 0.01;
+/// Un `/ToUnicode` completo de dos bytes ocupa bastante menos.
+const MAX_TOUNICODE_BYTES: usize = 4 << 20;
 /// Rectángulo cuyo texto debe desaparecer, en espacio de usuario de la página,
 /// sin aplicar `/Rotate` (origen abajo a la izquierda, puntos).
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +60,14 @@ impl TextRegion {
 
     fn contains(&self, (x, y): (f64, f64)) -> bool {
         x >= self.x && x <= self.x + self.width && y >= self.y && y <= self.y + self.height
+    }
+
+    /// Contacto con `[x_min, y_min, x_max, y_max]`, bordes incluidos.
+    pub(crate) fn touches(&self, bounds: [f64; 4], margin: f64) -> bool {
+        bounds[0] <= self.x + self.width + margin
+            && bounds[2] >= self.x - margin
+            && bounds[1] <= self.y + self.height + margin
+            && bounds[3] >= self.y - margin
     }
 }
 
@@ -210,14 +220,17 @@ pub fn remove_text_glyphs_with(
         return Err(EditError::LimitExceeded(LimitKind::Regions));
     }
     let mut meter = BudgetMeter::new(&opts.budget);
-    remove_text_glyphs_inner(input, regions, opts, &mut meter)
+    remove_text_glyphs_inner(input, regions, opts, &mut meter, false)
 }
 
+/// `redacting` borra además los espacios que rozan la región y deja los Form a
+/// la inspección de la censura, que los revisa por dentro.
 pub(crate) fn remove_text_glyphs_inner(
     input: &[u8],
     regions: &[TextRegion],
     opts: &EditOptions,
     meter: &mut BudgetMeter,
+    redacting: bool,
 ) -> Result<RemovalResult, EditError> {
     let mut reports: Vec<RegionReport> = regions
         .iter()
@@ -281,7 +294,8 @@ pub(crate) fn remove_text_glyphs_inner(
     for (page, indices) in by_page {
         let page_id = pages[&(page + 1)];
         let original_contents = doc.get_page_contents(page_id);
-        let mut outcome = erase_on_page(&mut doc, page_id, regions, &indices, opts, meter)?;
+        let mut outcome =
+            erase_on_page(&mut doc, page_id, regions, &indices, opts, meter, redacting)?;
         for (index, removed_glyphs, status) in outcome.regions {
             reports[index].removed_glyphs = removed_glyphs;
             reports[index].status = status;
@@ -387,6 +401,7 @@ fn erase_on_page(
     indices: &[usize],
     opts: &EditOptions,
     meter: &mut BudgetMeter,
+    redacting: bool,
 ) -> Result<PageOutcome, EditError> {
     let untouched = |status| PageOutcome {
         regions: indices.iter().map(|&index| (index, 0, status)).collect(),
@@ -451,7 +466,11 @@ fn erase_on_page(
             content: Some(content.clone()),
         });
     };
-    let page_has_unsupported = !before.unsupported.is_empty();
+    let page_has_unsupported = before
+        .unsupported
+        .iter()
+        .any(|u| !(redacting && matches!(u.reason, UnsupportedReason::FormXObject { .. })));
+    let mut unicode = HashMap::new();
 
     let mut hits: Vec<Vec<usize>> = vec![Vec::new(); indices.len()];
     let mut blocked = vec![false; indices.len()];
@@ -464,6 +483,22 @@ fn erase_on_page(
             // pero cuyo centro queda fuera es del texto vecino. En texto girado el
             // centro no basta para descartarlo, así que también cuenta el origen.
             if !region.contains(probe) && (upright || !region.contains(glyph.origin)) {
+                if redacting && region.touches(glyph.ink_bounds, 0.) {
+                    match extracted_text(doc, page_id, glyph, &mut unicode, meter) {
+                        // El espacio vecino invade la región por el margen de tinta
+                        // de la fuente. Retirarlo no quita nada visible.
+                        Some(" " | "\u{a0}")
+                            if upright
+                                && glyph.render_mode < 4
+                                && glyph.tj_adjustment.is_some() =>
+                        {
+                            hits[slot].push(glyph_index)
+                        }
+                        // "En blanco" según la codificación, pero se extrae otra cosa.
+                        Some(_) if !glyph.has_ink => blocked[slot] = true,
+                        _ => {}
+                    }
+                }
                 continue;
             }
             if !upright || glyph.render_mode >= 4 || glyph.tj_adjustment.is_none() {
@@ -573,6 +608,35 @@ fn erase_on_page(
         read_error: None,
         content: Some(content),
     })
+}
+
+/// Lo que `/ToUnicode` hace extraer para el código del glifo, si se puede leer.
+fn extracted_text<'m>(
+    doc: &Document,
+    page_id: ObjectId,
+    glyph: &Glyph,
+    cache: &'m mut HashMap<Vec<u8>, HashMap<Vec<u8>, String>>,
+    meter: &mut BudgetMeter,
+) -> Option<&'m str> {
+    if !cache.contains_key(&glyph.font_res_name) {
+        let map = doc
+            .get_page_fonts(page_id)
+            .ok()
+            .and_then(|fonts| {
+                let id = fonts.get(&glyph.font_res_name)?.get(b"ToUnicode").ok()?;
+                let cap = MAX_TOUNICODE_BYTES.min(meter.remaining_bytes());
+                let bytes = read_stream_bounded(doc, id.as_reference().ok()?, cap, meter).ok()?;
+                meter.charge_bytes(bytes.len()).ok()?;
+                Some(crate::replacement::parse_tounicode(&bytes))
+            })
+            .unwrap_or_default();
+        cache.insert(glyph.font_res_name.clone(), map);
+    }
+    let code = glyph.code.to_be_bytes();
+    cache
+        .get(&glyph.font_res_name)?
+        .get(&code[4 - usize::from(glyph.code_len)..])
+        .map(String::as_str)
 }
 
 fn set_contents(doc: &mut Document, page_id: ObjectId, contents: Object) {

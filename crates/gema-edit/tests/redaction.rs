@@ -356,6 +356,17 @@ fn marked_content_and_budgets_never_approve_an_incomplete_inspection() {
     f.text_page(
         b"/Span << /ActualText (Secreto) >> BDC BT /F1 12 Tf 100 700 Td (Secreto) Tj ET EMC",
     );
+    let result = redact_text_regions(&f.bytes(), &[region(0)]).unwrap();
+    assert_eq!(result.pages[0].status, PageRedactionStatus::Redacted);
+    assert!(!result.output.windows(7).any(|w| w == b"Secreto"));
+    let mut f = Fixture::new();
+    let page = f.text_page(b"/Span /P BDC BT /F1 12 Tf 100 700 Td (Secreto) Tj ET EMC");
+    resource_map(
+        &mut f,
+        page,
+        "Properties",
+        dictionary! { "P" => dictionary! { "ActualText" => Object::string_literal("Secreto") } },
+    );
     assert_rejected(&f.bytes(), "residual_risk:actual_text");
     let mut f = Fixture::new();
     f.text_page(TEXT);

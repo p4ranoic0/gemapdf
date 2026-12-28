@@ -1,6 +1,6 @@
 //! Saneamiento posterior a la decisión atómica; nunca se aplica a un rechazo total.
 use crate::{inspect::STRUCTURE_CHILD_KEYS, options::BudgetMeter, EditError};
-use lopdf::{Document, Object, ObjectId};
+use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::BTreeSet;
 
 pub(super) fn document(
@@ -29,6 +29,61 @@ pub(super) fn document(
         }
     }
     Ok(())
+}
+
+/// Lo que enlaza el árbol; el resto podría guardar una copia del texto.
+const STRUCTURE_KEYS: [&[u8]; 26] = [
+    b"Type",
+    b"S",
+    b"P",
+    b"ID",
+    b"Pg",
+    b"K",
+    b"A",
+    b"C",
+    b"R",
+    b"Lang",
+    b"NS",
+    b"Ref",
+    b"RoleMap",
+    b"ClassMap",
+    b"Namespaces",
+    b"ParentTree",
+    b"ParentTreeNextKey",
+    b"IDTree",
+    b"Kids",
+    b"Nums",
+    b"Names",
+    b"Limits",
+    b"MCID",
+    b"Obj",
+    b"Stm",
+    b"StmOwn",
+];
+
+/// Atributos sin textos: `/Summary` de una tabla, `/UserProperties`...
+fn attributes(doc: &Document, value: &Object, depth: usize) -> Option<Object> {
+    if depth > 4 {
+        return None;
+    }
+    match doc.dereference(value).ok()?.1 {
+        Object::Array(items) => items
+            .iter()
+            .map(|item| attributes(doc, item, depth + 1))
+            .collect::<Option<Vec<_>>>()
+            .map(Object::Array),
+        Object::Dictionary(dict) => {
+            let mut out = Dictionary::new();
+            for (key, value) in dict {
+                if let Some(value) = attributes(doc, value, depth + 1) {
+                    out.set(key.clone(), value);
+                }
+            }
+            Some(out.into())
+        }
+        Object::String(..) | Object::Stream(_) | Object::Reference(_) => None,
+        plain => Some(plain.clone()),
+    }
 }
 
 fn structure(
@@ -74,8 +129,21 @@ fn structure(
                 .and_then(|p| p.as_reference().ok())
                 .or(context.0);
             if page.is_none_or(|id| pages.contains(&id)) {
-                for key in [b"ActualText".as_slice(), b"Alt", b"E", b"T"] {
-                    dict.remove(key);
+                let foreign: Vec<_> = dict
+                    .iter()
+                    .map(|(key, _)| key.clone())
+                    .filter(|key| !STRUCTURE_KEYS.contains(&&key[..]))
+                    .collect();
+                for key in foreign {
+                    dict.remove(&key);
+                }
+                if let Ok(value) = dict.get(b"A") {
+                    match attributes(doc, value, 0) {
+                        Some(value) => dict.set("A", value),
+                        None => {
+                            dict.remove(b"A");
+                        }
+                    }
                 }
             }
             for key in STRUCTURE_CHILD_KEYS {

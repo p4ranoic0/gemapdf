@@ -160,7 +160,9 @@ fn review_4_page_private_data_and_bdc_expansion() {
     }
     let mut f = Fixture::new();
     f.text_page(b"/Span <</E (Secreto)>> BDC BT /F1 12 Tf 100 700 Td (Secreto) Tj ET EMC");
-    reject(&f.bytes(), region());
+    let result = redact_text_regions(&f.bytes(), &[region()]).unwrap();
+    assert_eq!(result.pages[0].status, PageRedactionStatus::Redacted);
+    assert!(!result.output.windows(7).any(|w| w == b"Secreto"));
 }
 #[test]
 fn review_5_negative_font_size_and_horizontal_scale() {

@@ -83,10 +83,12 @@ pub(super) fn is_symbolic_font(doc: &Document, dict: &lopdf::Dictionary) -> bool
         .is_some_and(|flags| flags & 4 != 0)
 }
 
-pub(super) fn parse_tounicode(data: &[u8]) -> HashMap<Vec<u8>, String> {
+pub(crate) fn parse_tounicode(data: &[u8]) -> HashMap<Vec<u8>, String> {
     let tokens = cmap_tokens(data);
     let mut output = HashMap::new();
     let mut index = 0;
+    // Un rango como <00000000> <FFFFFFFF> no puede agotar tiempo ni memoria.
+    let mut steps = 1usize << 20;
     while index < tokens.len() {
         let Some(Tok::Word(word)) = tokens.get(index) else {
             index += 1;
@@ -132,7 +134,8 @@ pub(super) fn parse_tounicode(data: &[u8]) -> HashMap<Vec<u8>, String> {
                     let end = number_from_bytes(&high);
                     let mut code = number_from_bytes(&low);
                     let base = utf16(dst);
-                    while code <= end {
+                    while code <= end && steps > 0 {
+                        steps -= 1;
                         if let Some(text) = base.as_ref().and_then(|text| {
                             increment_last_scalar(text, code - number_from_bytes(&low))
                         }) {

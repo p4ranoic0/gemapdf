@@ -52,7 +52,7 @@ install, and the PDF stays on your computer.
 <p id="status">Choose a PDF</p>
 
 <script type="module">
-  import init, { compress_with_report } from "https://cdn.jsdelivr.net/gh/p4ranoic0/gemapdf@wasm-v0.14.12/gema_wasm.js";
+  import init, { compress_with_report } from "https://cdn.jsdelivr.net/gh/p4ranoic0/gemapdf@wasm-v0.14.13/gema_wasm.js";
 
   const ready = init(); // downloads the engine once
   const status = document.getElementById("status");
@@ -81,7 +81,7 @@ install, and the PDF stays on your computer.
 ### In a project with a bundler
 
 ```sh
-npm install github:p4ranoic0/gemapdf#wasm-v0.14.12
+npm install github:p4ranoic0/gemapdf#wasm-v0.14.13
 ```
 
 Then import from `"gema-wasm"` instead of the URL above. If you only need one
@@ -193,9 +193,9 @@ and [`edit.rs`](crates/gema-edit/examples/edit.rs).
 Most PDF compression on the web wraps Ghostscript, on a server or compiled to
 WebAssembly. That means an AGPL-3.0 dependency and a large download.
 
-- **WASM bundle size:** 1.96 MB (2,057,143 bytes), or 0.76 MB with `gzip -9`
-  (796,348 bytes), for everything above. Published `ghostscript-wasm` builds are
-  around 14 MB. Ours is measured on the artifact tagged `wasm-v0.14.12`; theirs
+- **WASM bundle size:** 2.10 MB (2,205,397 bytes), or 0.81 MB with `gzip -9`
+  (854,284 bytes), for everything above. Published `ghostscript-wasm` builds are
+  around 14 MB. Ours is measured on the artifact tagged `wasm-v0.14.13`; theirs
   is the published figure, not our own measurement. MB here means MiB.
 - **License:** MIT OR Apache-2.0, with permissive dependencies only, checked by
   `cargo-deny`. You can ship it inside a closed-source product.

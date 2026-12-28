@@ -16,6 +16,8 @@ use crate::stream_read::{read_page_content_bounded, StreamReadError};
 use crate::text_geometry::{interpret_content, Glyph, PageText};
 use crate::text_removal::TextRegion;
 
+pub(crate) use fonts::parse_tounicode;
+
 /// Versión del informe de reemplazo.
 pub const REPLACEMENT_REPORT_SCHEMA_VERSION: u32 = 1;
 

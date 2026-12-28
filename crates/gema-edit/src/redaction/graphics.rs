@@ -53,7 +53,7 @@ fn dash<'a>(inspector: &mut Inspector<'a>, page: u32, values: &'a [Object]) -> O
     (positive && phase >= 0.).then_some(())
 }
 
-fn intent(value: &Object) -> Option<()> {
+pub(super) fn intent(value: &Object) -> Option<()> {
     matches!(
         value.as_name().ok()?,
         b"AbsoluteColorimetric" | b"RelativeColorimetric" | b"Perceptual" | b"Saturation"
@@ -113,14 +113,28 @@ pub(super) fn extgstate<'a>(
                     state.join = n;
                 }
             }
-            b"D" => dash(inspector, page, value.as_array().ok()?)?,
+            b"D" => {
+                let values = value.as_array().ok()?;
+                dash(inspector, page, values)?;
+                // Conservador: tampoco se distingue aquí un patrón vacío.
+                state.dashed = true;
+            }
+            // Sólo los nombres: una función de transferencia o un halftone propios
+            // son datos ajenos que nadie inspecciona.
+            b"TR" | b"TR2" | b"BG2" | b"UCR2" | b"HT" => {
+                let name = value.as_name().ok()?;
+                let identity = matches!(key.as_slice(), b"TR" | b"TR2") && name == b"Identity";
+                if !identity && (name != b"Default" || key == b"TR") {
+                    return None;
+                }
+            }
             b"RI" => intent(value)?,
             b"FL" => {
                 if !(0. ..=100.).contains(&number(value)?) {
                     return None;
                 }
             }
-            b"SA" | b"OP" | b"op" => {
+            b"SA" | b"OP" | b"op" | b"AIS" | b"TK" => {
                 if !matches!(value, Object::Boolean(_)) {
                     return None;
                 }

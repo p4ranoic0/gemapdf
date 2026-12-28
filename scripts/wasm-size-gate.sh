@@ -141,10 +141,15 @@
 #             compress: 1539667 (+2); edit: 1155886 (igual). Los bytes son de la sección de datos.
 #             techos subidos por decisión de HG (2026-12-26). Medido en macOS.
 #
+#   0.14.13   censura vectorial en más páginas y sin copias ocultas          2205397 +148254  854284 +57936
+#             compress: 1539586 (-81) / 610864 gzip-9; edit: 1304619 (+148733) / 513253.
+#             techos subidos por decisión de HG (2026-12-27): la 0.14.12 podía dejar el texto censurado
+#             en etiquetas y recursos; la página y sus recursos se reconstruyen. Medido en macOS.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-2057143}"
+CEILING="${1:-2205397}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 for variant in full compress edit; do
@@ -156,13 +161,13 @@ for variant in full compress edit; do
       build_args=(--target web)
       ;;
     compress)
-      ceiling=1539667
+      ceiling=1539586
       out_dir=pkg-compress
       out_name=gema_wasm_compress
       build_args=(--target web -- --no-default-features --features compress)
       ;;
     edit)
-      ceiling=1155886
+      ceiling=1304619
       out_dir=pkg-edit
       out_name=gema_wasm_edit
       build_args=(--target web -- --no-default-features --features edit)

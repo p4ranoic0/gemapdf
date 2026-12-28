@@ -204,6 +204,10 @@ impl<'a> Inspector<'a> {
         self.doc
     }
 
+    pub(crate) fn meter(&mut self) -> &mut BudgetMeter {
+        self.meter
+    }
+
     pub(crate) fn check_depth(&self, depth: usize) -> Result<(), crate::LimitKind> {
         self.meter.check_depth(depth)
     }

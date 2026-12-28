@@ -13,7 +13,7 @@
 //! acepta**: sólo cuenta un stream que llega a su bloque final.
 
 use flate2::{Decompress, FlushDecompress, Status};
-use lopdf::{Dictionary, Document, Object, ObjectId};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use crate::options::{BudgetMeter, EditOptions};
 use crate::LimitKind;
@@ -256,12 +256,26 @@ pub(crate) fn read_stream_bounded(
     max: usize,
     meter: &mut BudgetMeter,
 ) -> Result<Vec<u8>, StreamReadError> {
+    match doc.get_object(id) {
+        Ok(Object::Stream(stream)) => read_bounded(doc, stream, max, meter),
+        other => {
+            meter.open_stream().map_err(StreamReadError::Budget)?;
+            Err(match other {
+                Ok(_) => StreamReadError::NotAStream,
+                Err(_) => StreamReadError::Missing,
+            })
+        }
+    }
+}
+
+/// Como [`read_stream_bounded`], con el stream ya resuelto.
+pub(crate) fn read_bounded(
+    doc: &Document,
+    stream: &Stream,
+    max: usize,
+    meter: &mut BudgetMeter,
+) -> Result<Vec<u8>, StreamReadError> {
     meter.open_stream().map_err(StreamReadError::Budget)?;
-    let stream = match doc.get_object(id) {
-        Ok(Object::Stream(s)) => s,
-        Ok(_) => return Err(StreamReadError::NotAStream),
-        Err(_) => return Err(StreamReadError::Missing),
-    };
     let filters = filter_names(doc, &stream.dict, meter)?;
     // Valida toda la cadena antes de decodificar o reservar salida.
     let is_ascii = |name: &str| matches!(name, "ASCII85Decode" | "A85" | "ASCIIHexDecode" | "AHx");
