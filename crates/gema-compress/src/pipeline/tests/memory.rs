@@ -76,7 +76,7 @@ fn per_image_memory_limit_skips_without_corrupting() {
         .report
         .warnings
         .iter()
-        .any(|w| matches!(w, Warning::Other(m) if m.contains("omitida por memoria"))));
+        .any(|w| matches!(w, Warning::Other(m) if m.contains("skipped to save memory"))));
 }
 
 #[test]
@@ -108,5 +108,5 @@ fn per_image_limit_checks_encoded_header_not_only_pdf_dimensions() {
         .report
         .warnings
         .iter()
-        .any(|w| matches!(w, Warning::Other(m) if m.contains("omitida por memoria"))));
+        .any(|w| matches!(w, Warning::Other(m) if m.contains("skipped to save memory"))));
 }

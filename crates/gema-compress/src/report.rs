@@ -171,17 +171,17 @@ impl std::fmt::Display for Warning {
     /// para exponer las warnings como texto plano.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Warning::SignedDocument => write!(f, "documento firmado criptográficamente"),
+            Warning::SignedDocument => write!(f, "digitally signed document"),
             Warning::EncryptionRemoved => write!(
                 f,
-                "el documento estaba cifrado y la salida no lo está: se perdieron sus restricciones de permisos"
+                "the document was encrypted and the output is not: its permission restrictions were lost"
             ),
             Warning::OriginalKept => {
-                write!(f, "sin mejora: se conservó el documento original")
+                write!(f, "no improvement: the original document was kept")
             }
-            Warning::ImageSkipped(id) => write!(f, "imagen omitida (object {id})"),
+            Warning::ImageSkipped(id) => write!(f, "image skipped (object {id})"),
             Warning::StreamsSkipped { count, reason } => {
-                write!(f, "{count} stream(s) omitido(s) por límite de {reason}")
+                write!(f, "{count} stream(s) skipped, limit: {reason}")
             }
             Warning::FontSubsetting {
                 subsetted,
@@ -189,7 +189,7 @@ impl std::fmt::Display for Warning {
                 after_bytes,
                 abstained_by_reason,
             } => {
-                write!(f, "fuentes subseteadas: {subsetted}; bytes {before_bytes}→{after_bytes}; abstenciones")?;
+                write!(f, "fonts subsetted: {subsetted}; bytes {before_bytes}→{after_bytes}; left alone")?;
                 for (reason, count) in abstained_by_reason {
                     write!(f, " [{reason}]={count}")?;
                 }
@@ -204,7 +204,7 @@ impl std::fmt::Display for Warning {
                 residual_pages,
                 residual_reasons,
             } => {
-                write!(f, "gris de imágenes: aplicado={applied}; convertidas={converted_images}; sobrepeso={oversize_images} (+{oversize_bytes} bytes); residuales={residual_images}; páginas={residual_pages:?}; motivos={residual_reasons:?}")
+                write!(f, "image grayscale: applied={applied}; converted={converted_images}; oversize={oversize_images} (+{oversize_bytes} bytes); residual={residual_images}; pages={residual_pages:?}; reasons={residual_reasons:?}")
             }
             Warning::Other(msg) => f.write_str(msg),
         }
@@ -280,7 +280,7 @@ mod tests {
     }
     #[test]
     fn warnings_render_human_readable() {
-        assert!(Warning::SignedDocument.to_string().contains("firmado"));
+        assert!(Warning::SignedDocument.to_string().contains("signed"));
         assert!(Warning::ImageSkipped(7).to_string().contains('7'));
         assert!(Warning::StreamsSkipped {
             count: 2,

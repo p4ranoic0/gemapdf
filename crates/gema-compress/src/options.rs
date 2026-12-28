@@ -42,7 +42,7 @@ impl std::str::FromStr for Profile {
             "printer" => Ok(Profile::Printer),
             "custom" => Ok(Profile::Custom),
             other => Err(format!(
-                "perfil desconocido: {other} (usa screen|ebook|printer|custom)"
+                "unknown profile: {other} (use screen|ebook|printer|custom)"
             )),
         }
     }
@@ -85,7 +85,7 @@ impl std::str::FromStr for SignaturePolicy {
             "ignore" => Ok(SignaturePolicy::Ignore),
             "flatten" => Ok(SignaturePolicy::Flatten),
             other => Err(format!(
-                "política de firmas desconocida: {other} (usa strict|ignore|flatten)"
+                "unknown signature policy: {other} (use strict|ignore|flatten)"
             )),
         }
     }

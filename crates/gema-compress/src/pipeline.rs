@@ -498,7 +498,7 @@ pub fn compress_with_control(
     report.deduplicated_image_bytes = dedupe_stats.stream_bytes_removed;
     if preserved_count > 0 {
         report.warnings.push(Warning::Other(format!(
-            "{preserved_count} firma(s)/sello(s) preservados sin recomprimir"
+            "{preserved_count} signature(s)/stamp(s) kept without recompressing"
         )));
     }
 

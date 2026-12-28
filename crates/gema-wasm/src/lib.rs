@@ -79,7 +79,7 @@ pub fn compress_with_report(
         JsOptions::default()
     } else {
         serde_wasm_bindgen::from_value(options)
-            .map_err(|e| JsError::new(&format!("opciones inválidas: {e}")))?
+            .map_err(|e| JsError::new(&format!("invalid options: {e}")))?
     };
     let opts = to_compress_options(profile, &js_opts).map_err(|e| JsError::new(&e))?;
 
@@ -119,9 +119,9 @@ pub fn compress_with_report(
         &JsValue::from_str("output"),
         &js_sys::Uint8Array::from(&res.output[..]),
     )
-    .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+    .map_err(|_| JsError::new("could not build the result object"))?;
     js_sys::Reflect::set(&out, &JsValue::from_str("report"), &report)
-        .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+        .map_err(|_| JsError::new("could not build the result object"))?;
     Ok(out.into())
 }
 
@@ -142,7 +142,7 @@ pub fn compress_with_report(
 #[wasm_bindgen]
 pub fn remove_text_glyphs(input: &[u8], regions: JsValue) -> Result<JsValue, JsError> {
     let regions: Vec<TextRegion> = serde_wasm_bindgen::from_value(regions)
-        .map_err(|e| JsError::new(&format!("regiones inválidas: {e}")))?;
+        .map_err(|e| JsError::new(&format!("invalid regions: {e}")))?;
     let result =
         gema_edit::remove_text_glyphs(input, &regions).map_err(|e| JsError::new(&e.to_string()))?;
 
@@ -153,9 +153,9 @@ pub fn remove_text_glyphs(input: &[u8], regions: JsValue) -> Result<JsValue, JsE
         &JsValue::from_str("output"),
         &js_sys::Uint8Array::from(&result.output[..]),
     )
-    .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+    .map_err(|_| JsError::new("could not build the result object"))?;
     js_sys::Reflect::set(&out, &JsValue::from_str("report"), &report)
-        .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+        .map_err(|_| JsError::new("could not build the result object"))?;
     Ok(out.into())
 }
 
@@ -167,7 +167,7 @@ pub fn remove_text_glyphs(input: &[u8], regions: JsValue) -> Result<JsValue, JsE
 #[wasm_bindgen]
 pub fn redact_text_regions(input: &[u8], regions: JsValue) -> Result<JsValue, JsError> {
     let regions: Vec<TextRegion> = serde_wasm_bindgen::from_value(regions)
-        .map_err(|e| JsError::new(&format!("regiones inválidas: {e}")))?;
+        .map_err(|e| JsError::new(&format!("invalid regions: {e}")))?;
     let result = gema_edit::redact_text_regions(input, &regions)
         .map_err(|e| JsError::new(&e.to_string()))?;
     let pages = to_js_object(&result.pages)?;
@@ -177,9 +177,9 @@ pub fn redact_text_regions(input: &[u8], regions: JsValue) -> Result<JsValue, Js
         &JsValue::from_str("output"),
         &js_sys::Uint8Array::from(&result.output[..]),
     )
-    .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+    .map_err(|_| JsError::new("could not build the result object"))?;
     js_sys::Reflect::set(&out, &JsValue::from_str("pages"), &pages)
-        .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+        .map_err(|_| JsError::new("could not build the result object"))?;
     Ok(out.into())
 }
 
@@ -197,7 +197,7 @@ pub fn redact_text_regions(input: &[u8], regions: JsValue) -> Result<JsValue, Js
 #[wasm_bindgen]
 pub fn replace_text_glyphs(input: &[u8], replacements: JsValue) -> Result<JsValue, JsError> {
     let replacements: Vec<TextReplacement> = serde_wasm_bindgen::from_value(replacements)
-        .map_err(|e| JsError::new(&format!("reemplazos inválidos: {e}")))?;
+        .map_err(|e| JsError::new(&format!("invalid replacements: {e}")))?;
     let result =
         gema_edit::replace_text_glyphs(input, &replacements, &gema_edit::EditOptions::default())
             .map_err(|e| JsError::new(&e.to_string()))?;
@@ -209,9 +209,9 @@ pub fn replace_text_glyphs(input: &[u8], replacements: JsValue) -> Result<JsValu
         &JsValue::from_str("output"),
         &js_sys::Uint8Array::from(&result.output[..]),
     )
-    .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+    .map_err(|_| JsError::new("could not build the result object"))?;
     js_sys::Reflect::set(&out, &JsValue::from_str("report"), &report)
-        .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+        .map_err(|_| JsError::new("could not build the result object"))?;
     Ok(out.into())
 }
 
@@ -244,7 +244,7 @@ pub fn list_images(input: &[u8]) -> Result<JsValue, JsError> {
 #[wasm_bindgen]
 pub fn edit_images(input: &[u8], edits: JsValue) -> Result<JsValue, JsError> {
     let edits: Vec<gema_edit::ImageEdit> = serde_wasm_bindgen::from_value(edits)
-        .map_err(|e| JsError::new(&format!("ediciones de imágenes inválidas: {e}")))?;
+        .map_err(|e| JsError::new(&format!("invalid image edits: {e}")))?;
     let result = gema_edit::edit_images(input, &edits, &gema_edit::EditOptions::default())
         .map_err(|e| JsError::new(&e.to_string()))?;
     let report = to_js_object(&result.report)?;
@@ -254,9 +254,9 @@ pub fn edit_images(input: &[u8], edits: JsValue) -> Result<JsValue, JsError> {
         &JsValue::from_str("output"),
         &js_sys::Uint8Array::from(&result.output[..]),
     )
-    .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+    .map_err(|_| JsError::new("could not build the result object"))?;
     js_sys::Reflect::set(&out, &JsValue::from_str("report"), &report)
-        .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+        .map_err(|_| JsError::new("could not build the result object"))?;
     Ok(out.into())
 }
 
@@ -276,7 +276,7 @@ pub fn edit_images(input: &[u8], edits: JsValue) -> Result<JsValue, JsError> {
 #[wasm_bindgen]
 pub fn arrange_pages(input: &[u8], plan: JsValue) -> Result<JsValue, JsError> {
     let plan: Vec<PageSpec> = serde_wasm_bindgen::from_value(plan)
-        .map_err(|e| JsError::new(&format!("plan de páginas inválido: {e}")))?;
+        .map_err(|e| JsError::new(&format!("invalid page plan: {e}")))?;
     let result = gema_edit::arrange_pages(input, &plan, &gema_edit::EditOptions::default())
         .map_err(|e| JsError::new(&e.to_string()))?;
     let report = to_js_object(&result.report)?;
@@ -286,9 +286,9 @@ pub fn arrange_pages(input: &[u8], plan: JsValue) -> Result<JsValue, JsError> {
         &JsValue::from_str("output"),
         &js_sys::Uint8Array::from(&result.output[..]),
     )
-    .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+    .map_err(|_| JsError::new("could not build the result object"))?;
     js_sys::Reflect::set(&out, &JsValue::from_str("report"), &report)
-        .map_err(|_| JsError::new("no se pudo construir el objeto resultado"))?;
+        .map_err(|_| JsError::new("could not build the result object"))?;
     Ok(out.into())
 }
 
@@ -626,7 +626,7 @@ mod tests {
         assert_eq!(js.warnings.len(), 3);
         assert_eq!(js.warnings[0].kind, "signed_document");
         assert_eq!(js.warnings[0].object_id, None);
-        assert!(js.warnings[0].message.contains("firmado"));
+        assert!(js.warnings[0].message.contains("signed"));
         assert_eq!(js.warnings[1].kind, "image_skipped");
         assert_eq!(js.warnings[1].object_id, Some(9));
         assert!(js.warnings[1].message.contains('9'));

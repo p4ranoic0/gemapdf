@@ -41,7 +41,7 @@ fn small_stamp_is_preserved_end_to_end() {
         res.report
             .warnings
             .iter()
-            .any(|w| matches!(w, Warning::Other(m) if m.contains("preservados"))),
+            .any(|w| matches!(w, Warning::Other(m) if m.contains("kept without"))),
         "debe haber un warning resumen de preservados, warnings={:?}",
         res.report.warnings
     );

@@ -20,10 +20,10 @@ pub enum LimitKind {
 impl std::fmt::Display for LimitKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Pages => "páginas",
-            Self::Objects => "objetos",
-            Self::StreamBytes => "bytes de stream",
-            Self::TotalWork => "trabajo total",
+            Self::Pages => "pages",
+            Self::Objects => "objects",
+            Self::StreamBytes => "stream bytes",
+            Self::TotalWork => "total work",
         })
     }
 }
@@ -42,18 +42,18 @@ impl std::fmt::Display for LimitKind {
 #[non_exhaustive]
 pub enum GemaError {
     /// El PDF no se pudo parsear; el texto describe la causa de `lopdf`.
-    #[error("no se pudo parsear el PDF: {0}")]
+    #[error("failed to parse the PDF: {0}")]
     Parse(String),
     /// El documento está cifrado y no se puede abrir sin contraseña.
-    #[error("el PDF está protegido por contraseña")]
+    #[error("the PDF is password protected")]
     Encrypted,
     /// Fallo al leer o escribir bytes.
-    #[error("error de E/S: {0}")]
+    #[error("I/O error: {0}")]
     Io(String),
     /// Un límite opcional de [`CompressOptions`](crate::CompressOptions) fue
     /// excedido. El documento se rechaza entero: nunca se devuelve una salida
     /// parcial.
-    #[error("límite excedido ({limit}): {observed} > {allowed}")]
+    #[error("limit exceeded ({limit}): {observed} > {allowed}")]
     LimitExceeded {
         /// Límite que se excedió.
         limit: LimitKind,
@@ -63,7 +63,7 @@ pub enum GemaError {
         allowed: u64,
     },
     /// El llamador canceló cooperativamente la compresión.
-    #[error("compresión cancelada")]
+    #[error("compression cancelled")]
     Cancelled,
 }
 
@@ -72,7 +72,9 @@ mod tests {
     use super::*;
     #[test]
     fn error_messages_render() {
-        assert!(GemaError::Encrypted.to_string().contains("contraseña"));
-        assert!(GemaError::Parse("x".into()).to_string().contains("parsear"));
+        assert!(GemaError::Encrypted.to_string().contains("password"));
+        assert!(GemaError::Parse("x".into())
+            .to_string()
+            .contains("failed to parse"));
     }
 }

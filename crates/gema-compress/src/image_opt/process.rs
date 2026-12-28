@@ -70,7 +70,7 @@ fn memory_skipped(
             skip_reason: Some(ImageSkipReason::MemoryLimit),
         },
         warnings: vec![Warning::Other(format!(
-            "imagen omitida por memoria: estimado {estimated_bytes} bytes, límite {limit}"
+            "image skipped to save memory: estimated {estimated_bytes} bytes, limit {limit}"
         ))],
     }
 }
@@ -117,7 +117,7 @@ fn smask_skip(
             skip_reason: Some(reason),
         },
         warnings: vec![Warning::Other(format!(
-            "imagen con /SMask preservada sin recomprimir ({why})"
+            "image with /SMask kept without recompressing ({why})"
         ))],
     }
 }
@@ -255,7 +255,7 @@ fn load(
                         id,
                         stream.content.len() as u64,
                         ImageSkipReason::SoftMaskUninspectable,
-                        "máscara no inspeccionable",
+                        "mask could not be inspected",
                     ));
                 }
             }
@@ -588,7 +588,7 @@ fn transform(
     let mut warnings: Vec<Warning> = Vec::new();
     // Si la imagen tiene canal alfa y vamos a JPEG, el re-encode lo descarta.
     if image.color().has_alpha() && codec == Codec::Jpeg {
-        warnings.push(Warning::Other("alpha descartado al recomprimir".into()));
+        warnings.push(Warning::Other("alpha dropped when recompressing".into()));
     }
 
     let mut img = image;
@@ -884,7 +884,7 @@ pub(crate) fn prepare_image(
                     id,
                     src.orig_len,
                     ImageSkipReason::NonGraySoftMask,
-                    "máscara no-gris",
+                    "mask is not grayscale",
                 ));
             }
         }
@@ -985,7 +985,7 @@ pub(crate) fn prepare_image(
                     Some((e, reached)) => {
                         if !reached {
                             warnings.push(Warning::Other(format!(
-                                "quality_target {target} no alcanzado; mejor esfuerzo a q={}",
+                                "quality_target {target} not reached; best effort at q={}",
                                 crate::image_opt::perceptual::Q_MAX
                             )));
                         }
@@ -997,7 +997,7 @@ pub(crate) fn prepare_image(
             #[cfg(not(feature = "perceptual"))]
             {
                 warnings.push(Warning::Other(
-                    "quality_target ignorado: build sin el feature 'perceptual'".into(),
+                    "quality_target ignored: built without the 'perceptual' feature".into(),
                 ));
                 let _ = target;
                 encode(image, codec, quality)

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "gema", about = "Compresión PDF GemaPDF")]
+#[command(name = "gema", about = "Compress and edit PDFs with GemaPDF")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -14,62 +14,60 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Comprime un PDF.
+    /// Compress a PDF.
     Compress {
         input: String,
         output: String,
         #[arg(long, default_value = "ebook")]
         profile: String,
-        /// Convierte sólo las imágenes elegibles a escala de grises.
+        /// Convert eligible images (only images) to grayscale.
         #[arg(long)]
         grayscale: bool,
-        /// Override del DPI objetivo de imagen (gana al perfil). Para calibración.
+        /// Target image DPI; overrides the profile.
         #[arg(long)]
         image_dpi: Option<u32>,
-        /// Override de la calidad JPEG 1-100 (gana al perfil). Para calibración.
+        /// JPEG quality 1-100; overrides the profile.
         #[arg(long)]
         jpeg_quality: Option<u8>,
-        /// Modo perceptual: SSIM2 objetivo por imagen (0-100). Requiere el
-        /// feature `perceptual` (habilitado por default en el CLI).
+        /// Perceptual mode: target SSIM2 score per image (0-100). Slower.
         #[arg(long)]
         quality_target: Option<f32>,
-        /// DPI objetivo sólo para escaneos que llegan sin pérdida (Flate) y se
-        /// transcodifican a JPEG. Para calibración.
+        /// Target DPI only for lossless (Flate) scans converted to JPEG.
         #[arg(long)]
         transcode_dpi: Option<u32>,
-        /// Calidad JPEG sólo para esos transcodificados. Para calibración.
+        /// JPEG quality only for those converted scans.
         #[arg(long)]
         transcode_quality: Option<u8>,
-        /// Presupuesto aproximado para trabajo de imágenes simultáneo, en MiB.
+        /// Approximate memory budget for concurrent image work, in MiB.
         #[arg(long)]
         max_memory_mib: Option<u64>,
-        /// Máximo de imágenes preparadas simultáneamente.
+        /// Maximum number of images prepared at the same time.
         #[arg(long)]
         max_parallel_images: Option<usize>,
-        /// Máximo estimado decodificado por imagen, en MiB; si se supera, se omite.
+        /// Skip any image whose estimated decoded size exceeds this many MiB.
         #[arg(long)]
         max_image_mib: Option<u64>,
-        /// Deduplica imágenes byte-idénticas con semántica de render equivalente.
+        /// Merge byte-identical images that render the same.
         #[arg(long)]
         dedupe_images: bool,
-        /// Subsetea fuentes TrueType CID conservando los GID originales.
+        /// Subset embedded TrueType CID fonts, keeping their glyph IDs.
         #[arg(long)]
         subset_fonts: bool,
-        /// Política para PDFs firmados. `strict` conserva el archivo intacto;
-        /// `flatten` preserva la apariencia visual pero invalida la firma.
+        /// What to do with signed PDFs. `strict` leaves the file untouched;
+        /// `flatten` keeps the signature visible but no longer valid.
         #[arg(long, default_value = "flatten", value_parser = ["strict", "ignore", "flatten"])]
         signatures: String,
-        /// Emite el reporte como JSON en stdout en vez de texto legible.
+        /// Print the report as JSON on stdout instead of text.
         #[arg(long)]
         json: bool,
-        /// Con `--json`, incluye una entrada por imagen. Implica `--json`.
+        /// Include one JSON entry per image. Implies `--json`.
         #[arg(long)]
         json_images: bool,
     },
-    /// Analiza un PDF y muestra el reporte.
+    /// Inspect a PDF and print the report.
     Analyze {
         input: String,
-        /// Emite el reporte como JSON en stdout en vez de texto legible.
+        /// Print the report as JSON on stdout instead of text.
         #[arg(long)]
         json: bool,
     },
@@ -183,7 +181,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
             // ratio = output/input → "% del original" (más bajo = más comprimido).
             println!(
-                "{} → {}  ({:.1}% del original, {} imágenes)",
+                "{} → {}  ({:.1}% of original, {} images)",
                 bytes.len(),
                 res.output.len(),
                 r.ratio.unwrap_or(1.0) * 100.0,
@@ -196,33 +194,33 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     .any(|w| matches!(w, gema_compress::Warning::Grayscale { applied: false, .. }));
                 let original_kept = r.warnings.contains(&gema_compress::Warning::OriginalKept);
                 let message = if unapplied_gray {
-                    "se conservó el documento firmado original; no se aplicó el modo gris"
+                    "the original signed document was kept; grayscale was not applied"
                 } else if original_kept {
-                    "se conservó el documento firmado original; comprimir no reducía su tamaño"
+                    "the original signed document was kept; compressing did not make it smaller"
                 } else {
                     match signatures {
-                    SignaturePolicy::Strict => {
-                        "documento firmado conservado intacto; no se aplicó compresión"
+                        SignaturePolicy::Strict => {
+                            "signed document left untouched; no compression was applied"
+                        }
+                        SignaturePolicy::Ignore => {
+                            "the document changed and its digital signature is no longer valid"
+                        }
+                        SignaturePolicy::Flatten => {
+                            "the signature is still visible, but it is no longer digitally valid"
+                        }
                     }
-                    SignaturePolicy::Ignore => {
-                        "el documento se modificó y su firma criptográfica perdió validez"
-                    }
-                    SignaturePolicy::Flatten => {
-                        "la apariencia de la firma se conservó como contenido visual; su validez criptográfica se perdió"
-                    }
-                }
                 };
-                println!("aviso: {message}");
+                println!("note: {message}");
             }
             if r.deduplicated_images > 0 {
                 println!(
-                    "deduplicación adicional: {} imágenes, {} bytes de streams redundantes",
+                    "extra deduplication: {} images, {} bytes of redundant streams",
                     r.deduplicated_images, r.deduplicated_image_bytes
                 );
             }
             for skipped in &r.image_skip_summary {
                 println!(
-                    "omitidas [{}]: {} imágenes, {} bytes de entrada",
+                    "skipped [{}]: {} images, {} input bytes",
                     skipped.reason.as_str(),
                     skipped.images,
                     skipped.original_bytes
@@ -253,7 +251,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 return Ok(ExitCode::SUCCESS);
             }
             println!(
-                "páginas: {}\nfirmado: {}\npáginas escaneadas (estimación): {}\ntamaño: {} bytes",
+                "pages: {}\nsigned: {}\nscanned pages (estimate): {}\nsize: {} bytes",
                 r.pages, r.is_signed, r.has_scanned_pages, r.original_size
             );
             Ok(ExitCode::SUCCESS)

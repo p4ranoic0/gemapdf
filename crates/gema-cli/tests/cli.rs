@@ -90,7 +90,7 @@ fn analyze_and_compress_work_end_to_end() {
     assert!(analyze.status.success());
     assert!(String::from_utf8(analyze.stdout)
         .unwrap()
-        .contains("páginas: 1"));
+        .contains("pages: 1"));
 
     let compressed = dir.join("output.pdf");
     let compress = Command::new(env!("CARGO_BIN_EXE_gema"))
@@ -142,7 +142,7 @@ fn human_output_is_unchanged_without_json() {
         .unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.starts_with("páginas: "));
+    assert!(stdout.starts_with("pages: "));
     assert!(serde_json::from_str::<serde_json::Value>(&stdout).is_err());
 
     std::fs::remove_dir_all(dir).unwrap();

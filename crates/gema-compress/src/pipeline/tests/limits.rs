@@ -191,10 +191,10 @@ fn unset_document_limits_match_default_output_byte_for_byte() {
 
 #[test]
 fn limit_kind_and_limit_error_have_stable_display_text() {
-    assert_eq!(LimitKind::Pages.to_string(), "páginas");
-    assert_eq!(LimitKind::Objects.to_string(), "objetos");
-    assert_eq!(LimitKind::StreamBytes.to_string(), "bytes de stream");
-    assert_eq!(LimitKind::TotalWork.to_string(), "trabajo total");
+    assert_eq!(LimitKind::Pages.to_string(), "pages");
+    assert_eq!(LimitKind::Objects.to_string(), "objects");
+    assert_eq!(LimitKind::StreamBytes.to_string(), "stream bytes");
+    assert_eq!(LimitKind::TotalWork.to_string(), "total work");
     assert_eq!(
         GemaError::LimitExceeded {
             limit: LimitKind::TotalWork,
@@ -202,7 +202,7 @@ fn limit_kind_and_limit_error_have_stable_display_text() {
             allowed: 10,
         }
         .to_string(),
-        "límite excedido (trabajo total): 11 > 10"
+        "limit exceeded (total work): 11 > 10"
     );
 }
 

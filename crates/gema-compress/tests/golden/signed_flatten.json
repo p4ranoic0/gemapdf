@@ -34,7 +34,7 @@
   "warnings": [
     {
       "kind": "signed_document",
-      "message": "documento firmado criptográficamente"
+      "message": "digitally signed document"
     }
   ]
 }
