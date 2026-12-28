@@ -3,6 +3,19 @@
 All notable changes to GemaPDF are documented in this file. The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.14.14 — 2026-12-27
+
+### Fixed
+
+- `remove_text_glyphs`, `replace_text_glyphs` and `redact_text_regions` now reach text
+  inside Form XObjects, including nested ones. Before, removal skipped it with
+  `skipped_unsupported_text` and redaction returned `needs_raster`. The form is
+  drawn directly in the page, only on the pages that change. Forms with a
+  transparency group, an optional-content layer, their own structure, `Default*`
+  color spaces, or unbalanced or unknown operators are left as before.
+- When another page still uses the form, its text stays there: removal and
+  replacement report the `form_xobject` risk and redaction returns `needs_raster`.
+
 ## 0.14.13 — 2026-12-27
 
 ### Changed

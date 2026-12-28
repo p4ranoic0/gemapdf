@@ -146,10 +146,15 @@
 #             techos subidos por decisión de HG (2026-12-27): la 0.14.12 podía dejar el texto censurado
 #             en etiquetas y recursos; la página y sus recursos se reconstruyen. Medido en macOS.
 #
+#   0.14.14   borrar, reemplazar y censurar texto dentro de Form XObject       2243921  +38524  870614 +16330
+#             compress: 1539586 (igual) / 610863 gzip-9; edit: 1345289 (+40670) / 529685.
+#             techos subidos por decisión de HG (2026-12-27): al editar, la cifra vieja quedaba
+#             tapada pero no borrada cuando el texto iba en un Form. Medido en macOS.
+#
 # El grueso (+34198) entra cuando la inspección se conecta al borrado en la Task 7;
 # en la Task 5 el compilador la descartaba por código muerto.
 set -euo pipefail
-CEILING="${1:-2205397}"
+CEILING="${1:-2243921}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/crates/gema-wasm"
 for variant in full compress edit; do
@@ -167,7 +172,7 @@ for variant in full compress edit; do
       build_args=(--target web -- --no-default-features --features compress)
       ;;
     edit)
-      ceiling=1304619
+      ceiling=1345289
       out_dir=pkg-edit
       out_name=gema_wasm_edit
       build_args=(--target web -- --no-default-features --features edit)

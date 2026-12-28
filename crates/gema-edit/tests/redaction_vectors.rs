@@ -205,13 +205,6 @@ fn forms_cannot_hide_a_copy_behind_their_bbox_or_dictionary() {
     let secret = || Object::string_literal("Secreto");
     for (name, page_ops, form_ops, extra) in [
         (
-            "texto fuera",
-            "/Fm Do",
-            "BT /F1 9 Tf 320 320 Td (Secreto) Tj ET",
-            vec![],
-        ),
-        ("texto recortado", "/Fm Do", TEXT, vec![]),
-        (
             "imagen recortada",
             "/Fm Do",
             "q 600 0 0 780 0 0 cm /Im Do Q",
@@ -251,6 +244,58 @@ fn forms_cannot_hide_a_copy_behind_their_bbox_or_dictionary() {
         ("a sí mismo", "/Fm Do", "/Fm Do", vec![]),
     ] {
         check(name, &mut with_form(page_ops, form_ops, extra), false);
+    }
+    // El texto de un Form se censura como el de la página, aunque su BBox lo recorte.
+    let output = check(
+        "texto recortado",
+        &mut with_form("/Fm Do", TEXT, vec![]),
+        true,
+    );
+    assert_no_secret(&output, b"BBox");
+    let outside = "BT /F1 9 Tf 320 320 Td (Visible) Tj ET";
+    let output = check(
+        "texto fuera",
+        &mut with_form("/Fm Do", outside, vec![]),
+        true,
+    );
+    let text = Document::load_mem(&output).unwrap().extract_text(&[1]);
+    assert!(text.unwrap().contains("Visible"));
+    // Al volcarlo no puede quedar una copia en lo que no se dibuja.
+    let marks = |ops: &str| format!("{ops} {TEXT}");
+    for (name, ops, extra) in [
+        (
+            "PieceInfo con texto",
+            TEXT.to_string(),
+            vec![("PieceInfo", dictionary! { "X" => secret() }.into())],
+        ),
+        ("Name", TEXT.to_string(), vec![("Name", secret())]),
+        ("comentario", marks("% Secreto\n"), vec![]),
+        ("etiqueta", marks("/Secreto BMC EMC"), vec![]),
+        ("punto marcado", marks("/Secreto MP"), vec![]),
+        (
+            "ActualText en línea",
+            marks("/Span <</ActualText (Secreto)>> BDC EMC"),
+            vec![],
+        ),
+        ("operandos de más", marks("(Secreto) q Q"), vec![]),
+    ] {
+        let mut f = with_form("/Fm Do", &ops, extra);
+        let input = f.bytes();
+        let region = TextRegion {
+            id: "r".into(),
+            page: 0,
+            x: 95.,
+            y: 695.,
+            width: 50.,
+            height: 20.,
+        };
+        let result = redact_text_regions(&input, &[region]).unwrap();
+        // Rechazar también vale; aceptar con una copia, no.
+        if result.pages[0].status == PageRedactionStatus::Redacted {
+            assert_no_secret(&result.output, b"Secreto");
+        } else {
+            assert_eq!(result.output, input, "{name}");
+        }
     }
     // Un Form que se dibuja a sí mismo termina en rechazo, no en un bucle.
     let mut f = with_form("/Fm Do", "/Im Do", vec![]);

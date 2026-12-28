@@ -70,7 +70,8 @@ pub enum PageRedactionStatus {
 /// Un trazo o relleno puede tocar la región si todos sus bordes la rodean, o la
 /// cruzan de lado a lado, asoman al menos 4 pt por ambos extremos y nada esconde
 /// ese tramo: un fondo de celda o una línea de tabla. Si algo termina, dobla o se curva dentro,
-/// NeedsRaster. Un Form XObject se acepta sin texto, sin claves ajenas a su dibujo
+/// NeedsRaster. Un Form XObject sencillo con texto se vuelca en la página y se trata
+/// como ella; los demás se aceptan sin texto, sin claves ajenas a su dibujo
 /// y con todo su contenido, también lo que recorta su BBox, fuera de la región.
 /// Las imágenes, XObject o inline, deben quedar fuera y no tapar esos 4 pt.
 ///
@@ -127,14 +128,38 @@ pub fn redact_text_regions_with(
     }
     let mut meter = BudgetMeter::new(&opts.budget);
     let mut original = crate::decrypt::load(input)?;
+    let mut inlined = Vec::new();
+    let mut forms_meter = BudgetMeter::new(&opts.budget);
+    if !original.is_encrypted() {
+        let requested: BTreeSet<_> = regions.iter().map(|r| r.page).collect();
+        for (number, id) in original.get_pages() {
+            if requested.contains(&(number - 1)) {
+                if let Some(forms) =
+                    crate::forms::inline_text_forms(&mut original, id, opts, &mut forms_meter)
+                {
+                    inlined.push((number - 1, id, forms));
+                }
+            }
+        }
+    }
+    let with_inlined = if inlined.is_empty() {
+        None
+    } else {
+        let mut bytes = Vec::new();
+        original
+            .save_to(&mut bytes)
+            .map_err(|e| EditError::Io(e.to_string()))?;
+        Some(bytes)
+    };
     let prepared = if original.is_encrypted() {
         None
     } else {
         inline::prepare(&original, regions, opts)?
     };
-    let (source, inline_images) = match &prepared {
-        Some((bytes, images)) => (bytes.as_slice(), Some(images)),
-        None => (input, None),
+    let (source, inline_images) = match (&prepared, &with_inlined) {
+        (Some((bytes, images)), _) => (bytes.as_slice(), Some(images)),
+        (None, Some(bytes)) => (bytes.as_slice(), None),
+        (None, None) => (input, None),
     };
     let removal = remove_text_glyphs_inner(source, regions, opts, &mut meter, true)?;
     let candidate =
@@ -201,6 +226,20 @@ pub fn redact_text_regions_with(
                 && old.iter().any(|id| candidate.objects.contains_key(id))
             {
                 reasons.push("residual_risk:shared_content_stream".into());
+            }
+            // Un Form volcado, o el stream que lo dibujaba, puede seguir en uso en
+            // otra página: allí conservaría el texto.
+            let still_used = |id| {
+                candidate.objects.contains_key(&id)
+                    || inlined
+                        .iter()
+                        .any(|(other, _, f)| *other != page && f.sources().any(|o| o == id))
+            };
+            if inlined
+                .iter()
+                .any(|(own, _, forms)| *own == page && forms.sources().any(still_used))
+            {
+                reasons.push("residual_risk:form_xobject".into());
             }
             if reasons.is_empty() {
                 let bytes = read_page_content_bounded(
@@ -307,7 +346,12 @@ pub fn redact_text_regions_with(
             pages,
         });
     }
-    let sanitized_pages = updates.iter().map(|(id, ..)| *id).collect();
+    for (_, page_id, forms) in inlined {
+        if !updates.iter().any(|(id, ..)| *id == page_id) {
+            forms.undo(&mut original, page_id);
+        }
+    }
+    let sanitized_pages: BTreeSet<ObjectId> = updates.iter().map(|(id, ..)| *id).collect();
     match sanitize::document(&mut original, &sanitized_pages, &mut meter) {
         // Sin presupuesto para sanear no se certifica nada, pero el llamador
         // conserva la salida segura: rasterizar.

@@ -209,6 +209,7 @@ fn direct_text_with_form_fixture() -> Vec<u8> {
         dictionary! {
             "Type" => "XObject",
             "Subtype" => "Form",
+            "Group" => dictionary! { "S" => "Transparency" }, // no se puede volcar
             "BBox" => vec![0.into(), 0.into(), 10.into(), 10.into()]
         },
         b"BT /F1 10 Tf (form text) Tj ET".to_vec(),

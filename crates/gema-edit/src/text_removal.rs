@@ -291,11 +291,25 @@ pub(crate) fn remove_text_glyphs_inner(
 
     let mut changed = false;
     let mut inspected_pages = Vec::new();
+    let mut inlined_forms = Vec::new();
+    // Presupuesto propio: si se agota, se sigue sin volcar.
+    let mut forms_meter = BudgetMeter::new(&opts.budget);
     for (page, indices) in by_page {
         let page_id = pages[&(page + 1)];
         let original_contents = doc.get_page_contents(page_id);
+        let inlined = match redacting {
+            true => None, // la censura ya los volcó
+            false => crate::forms::inline_text_forms(&mut doc, page_id, opts, &mut forms_meter),
+        };
         let mut outcome =
             erase_on_page(&mut doc, page_id, regions, &indices, opts, meter, redacting)?;
+        if let Some(inlined) = inlined {
+            if outcome.changed {
+                inlined_forms.push((page, inlined.forms));
+            } else {
+                inlined.undo(&mut doc, page_id);
+            }
+        }
         for (index, removed_glyphs, status) in outcome.regions {
             reports[index].removed_glyphs = removed_glyphs;
             reports[index].status = status;
@@ -308,6 +322,17 @@ pub(crate) fn remove_text_glyphs_inner(
             outcome.content.take(),
             outcome.read_error.take(),
         ));
+    }
+    // El Form original sigue en el archivo si otra página lo usa.
+    let mut kept_forms = Vec::new();
+    if !inlined_forms.is_empty() {
+        doc.prune_objects();
+        for (page, forms) in inlined_forms {
+            for (_, name) in forms.iter().filter(|(id, _)| doc.objects.contains_key(id)) {
+                let name = String::from_utf8_lossy(name).into_owned();
+                kept_forms.push(ResidualRisk::FormXObject { page, name });
+            }
+        }
     }
     let mut inspector = Inspector::new(&doc, meter);
     let mut read_gaps = Vec::new();
@@ -362,7 +387,8 @@ pub(crate) fn remove_text_glyphs_inner(
     let signature = crate::signature::detect(&mut inspector);
     let mut gaps = inspector.gaps;
     gaps.extend(read_gaps);
-    let risks = inspector.risks;
+    let mut risks = inspector.risks;
+    risks.extend(kept_forms);
     if !changed {
         return Ok(finish(
             input.to_vec(),

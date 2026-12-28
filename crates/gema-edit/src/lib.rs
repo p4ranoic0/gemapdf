@@ -33,6 +33,7 @@ pub use decrypt::decrypt;
 mod encrypt;
 pub use encrypt::encrypt;
 
+mod forms;
 mod images;
 pub use images::{
     edit_images, list_images, ImageDocumentReport, ImageEdit, ImageEditReport, ImageEditResult,

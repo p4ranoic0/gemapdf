@@ -34,8 +34,8 @@ pub enum ResidualRisk {
         /// Otras páginas (base 0) que comparten al menos un stream.
         shared_with: Vec<u32>,
     },
-    /// La página dibuja un Form XObject. Su contenido **no se reescribe ni se
-    /// inspecciona**: el texto que haya adentro sobrevive.
+    /// La página dibuja un Form XObject que no se pudo volcar en ella: el texto
+    /// que haya adentro sobrevive. O se volcó, pero otra página usa el original.
     #[cfg_attr(feature = "serde", serde(rename = "form_xobject"))]
     FormXObject {
         /// Página inspeccionada.

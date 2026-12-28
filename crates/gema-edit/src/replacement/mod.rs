@@ -313,6 +313,19 @@ pub fn replace_text_glyphs(
         ));
     }
 
+    let mut inlined = Vec::new();
+    let mut forms_meter = BudgetMeter::new(&opts.budget);
+    let requested: HashSet<u32> = replacements.iter().map(|r| r.region.page).collect();
+    for (number, page_id) in doc.get_pages() {
+        if requested.contains(&(number - 1)) {
+            if let Some(forms) =
+                crate::forms::inline_text_forms(&mut doc, page_id, opts, &mut forms_meter)
+            {
+                inlined.push((number - 1, page_id, forms));
+            }
+        }
+    }
+    let mut edited = HashSet::new();
     for (index, replacement) in replacements.iter().enumerate() {
         let result = attempt_replacement(&mut doc, replacement, opts, &mut meter, &mut scan_cache)?;
         reports[index].status = result.status;
@@ -327,12 +340,32 @@ pub fn replace_text_glyphs(
         gaps.extend(result.gaps);
         if result.status == ReplacementStatus::Replaced {
             modified = true;
+            edited.insert(replacement.region.page);
             if let Some(page_number) = replacement.region.page.checked_add(1) {
                 if let Some(page_id) = doc.get_pages().get(&page_number).copied() {
                     if let Some(page_index) = scan_cache.page_indices.remove(&page_id) {
                         scan_cache.pages[page_index] = None;
                     }
                 }
+            }
+        }
+    }
+
+    let mut forms = Vec::new();
+    for (page, page_id, inlined) in inlined {
+        if edited.contains(&page) {
+            forms.extend(inlined.forms.into_iter().map(|form| (page, form)));
+        } else {
+            inlined.undo(&mut doc, page_id);
+        }
+    }
+    if modified {
+        doc.prune_objects();
+        // El Form original sigue en el archivo si otra página lo usa.
+        for (page, (id, name)) in forms {
+            if doc.objects.contains_key(&id) {
+                let name = String::from_utf8_lossy(&name).into_owned();
+                risks.push(ResidualRisk::FormXObject { page, name });
             }
         }
     }
@@ -347,7 +380,6 @@ pub fn replace_text_glyphs(
 
     let output = if modified {
         let mut output = Vec::new();
-        doc.prune_objects();
         doc.save_to(&mut output)
             .map_err(|e| EditError::Io(e.to_string()))?;
         output
