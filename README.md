@@ -237,7 +237,9 @@ not render pages.
 GemaPDF is free. If it saves you work, you can help keep it going:
 
 - [Ko-fi](https://ko-fi.com/hgarcia): one-time or monthly. Write "GemaPDF" in your message.
-- Yape (from Peru): [scan the QR code](docs/donate/yape.png).
+- Yape (from Peru): scan this code.
+
+<img src="https://raw.githubusercontent.com/p4ranoic0/gemapdf/main/docs/donate/yape.png" alt="Yape QR code to support GemaPDF" width="300">
 
 **Need help adding it to your product?** I advise on integrating GemaPDF: browser,
 server or custom PDF workflows. [Get in touch](https://henrrygarcia.com/#contacto).
